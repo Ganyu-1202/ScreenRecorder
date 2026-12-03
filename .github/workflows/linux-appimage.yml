@@ -19,7 +19,7 @@ jobs:
       - name: Build dependencies (not required on end-user machines)
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config nasm libx264-dev libx265-dev libpulse-dev libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libglib2.0-dev libx11-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire libpipewire-0.3-0 pulseaudio-utils libgtk-3-dev libayatana-appindicator3-1 xvfb
+          sudo apt-get install -y build-essential pkg-config nasm libx264-dev libx265-dev libpulse-dev libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libglib2.0-dev libx11-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pipewire libpipewire-0.3-0 pulseaudio-utils libgtk-3-dev libayatana-appindicator3-1 xvfb
       - name: Build custom FFmpeg and portal client
         run: bash tools/build-linux-ffmpeg.sh
       - name: Tests with real X11 capture
