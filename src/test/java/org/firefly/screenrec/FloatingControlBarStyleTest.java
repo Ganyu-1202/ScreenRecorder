@@ -2,19 +2,26 @@ package org.firefly.screenrec;
 
 import org.firefly.screenrec.ui.overlay.FloatingControlBar;
 import org.firefly.screenrec.ui.overlay.OverlayWindow;
+import org.firefly.screenrec.ui.theme.ThemeManager;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.SnapshotParameters;
 import javafx.scene.control.Button;
+import javafx.scene.control.RadioButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -110,6 +117,69 @@ class FloatingControlBarStyleTest {
                     assertEquals(boxWidth, box.prefWidth(-1), 0.01, theme);
                     assertEquals(markWidth, mark.prefWidth(-1), 0.01, theme);
                 }
+            }
+            return null;
+        });
+        Platform.runLater(task);
+        task.get(15, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void audioModeRadiosUseThemedRingsAndKeepExclusiveSelection() throws Exception {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            var device = new RadioButton("播放设备声音");
+            var application = new RadioButton("特定程序声音");
+            var group = new ToggleGroup();
+            device.setToggleGroup(group);
+            application.setToggleGroup(group);
+            var root = new VBox(device, application);
+            var scene = new Scene(root);
+            for (var theme : ThemeManager.Theme.values()) {
+                boolean dark = theme == ThemeManager.Theme.DARK;
+                String accent = dark ? "#a8f08d" : "#1359b5";
+                OverlayWindow.applyStylesheets(scene, theme.id());
+                var accentCss = ThemeManager.accentCss(accent, dark).getBytes(StandardCharsets.UTF_8);
+                scene.getStylesheets().add("data:text/css;base64," + Base64.getEncoder().encodeToString(accentCss));
+                device.fire();
+                root.applyCss();
+
+                var ring = (Region) application.lookup(".radio");
+                var outline = ring.getBorder().getStrokes().getFirst();
+                assertEquals(Color.web(dark ? "#66707f" : "#8b95a5"), outline.getTopStroke());
+                assertEquals(1.5, outline.getWidths().getTop(), 0.01);
+                assertEquals(10, outline.getRadii().getTopLeftHorizontalRadius(), 0.01);
+                assertEquals(20, ring.prefWidth(-1), 0.01);
+                assertEquals(20, ring.prefHeight(-1), 0.01);
+                double unselectedWidth = application.prefWidth(-1);
+
+                application.fire();
+                root.applyCss();
+                assertSame(application, group.getSelectedToggle());
+                assertFalse(device.isSelected());
+                assertEquals(unselectedWidth, application.prefWidth(-1), 0.01);
+                var selectedOutline = ring.getBorder().getStrokes().getFirst();
+                assertEquals(Color.web(accent), selectedOutline.getTopStroke());
+                assertEquals(4.5, selectedOutline.getWidths().getTop(), 0.01);
+                assertEquals(outline.getRadii(), selectedOutline.getRadii());
+                assertEquals(Color.TRANSPARENT, ring.getBackground().getFills().getFirst().getFill());
+                assertEquals(0, application.lookup(".dot").getOpacity(), 0.01);
+
+                var focused = PseudoClass.getPseudoClass("focused");
+                application.pseudoClassStateChanged(focused, true);
+                root.applyCss();
+                assertEquals(2, ring.getBorder().getStrokes().size());
+                assertEquals(Color.web(accent), ring.getBorder().getStrokes().getLast().getTopStroke());
+                application.pseudoClassStateChanged(focused, false);
+
+                var hovered = PseudoClass.getPseudoClass("hover");
+                device.pseudoClassStateChanged(hovered, true);
+                application.setDisable(true);
+                root.applyCss();
+                var hoveredRing = (Region) device.lookup(".radio");
+                assertNotEquals(outline.getTopStroke(), hoveredRing.getBorder().getStrokes().getFirst().getTopStroke());
+                assertTrue(application.getOpacity() < 1);
+                device.pseudoClassStateChanged(hovered, false);
+                application.setDisable(false);
             }
             return null;
         });

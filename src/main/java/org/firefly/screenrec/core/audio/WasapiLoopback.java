@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 import org.firefly.screenrec.util.*;
 
-/** Windows render-endpoint loopback via the bundled native helper. */
+/** Windows render-endpoint and process-tree loopback via the bundled native helper. */
 public final class WasapiLoopback implements AutoCloseable {
     private final Process process;
     private WasapiLoopback(Process process) { this.process = process; }
@@ -31,8 +31,36 @@ public final class WasapiLoopback implements AutoCloseable {
         }
         return result;
     }
-    public static WasapiLoopback start(Path ffmpeg, String endpoint, String pipe) throws IOException {
-        Process process = new ProcessBuilder(helper(ffmpeg).toString(), endpoint, pipe).start();
+
+    /** A missing result means the helper or OS cannot enumerate process capture targets. */
+    public static Optional<List<AudioDevice>> applications(Path ffmpeg) {
+        if (ffmpeg == null || !Files.isRegularFile(helper(ffmpeg))) return Optional.empty();
+        try {
+            var result = ProcessRunner.run(List.of(helper(ffmpeg).toString(), "--list-processes"), 5000);
+            if (result.ok()) return Optional.of(parseApplications(result.stdout()));
+        } catch (Exception e) {
+            Log.warn("WASAPI process enumeration failed: " + e.getMessage());
+        }
+        return Optional.empty();
+    }
+
+    public static List<AudioDevice> parseApplications(String text) {
+        long recorderPid = ProcessHandle.current().pid();
+        List<AudioDevice> applications = new ArrayList<>();
+        for (String line : text.split("\\R")) {
+            String[] fields = line.split("\t", 2);
+            if (fields.length != 2 || fields[1].isBlank() || !fields[0].matches("process:[1-9][0-9]*:[1-9][0-9]*")) continue;
+            String pid = fields[0].split(":")[1];
+            if (pid.equals(Long.toString(recorderPid))) continue;
+            applications.add(new AudioDevice(fields[0], fields[1] + " (PID " + pid + ")",
+                    AudioDevice.Kind.APPLICATION_OUTPUT, "wasapi-loopback", fields[0], 2, 44100));
+        }
+        applications.sort(Comparator.comparing(AudioDevice::name, String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(applications);
+    }
+
+    public static WasapiLoopback start(Path ffmpeg, String source, String pipe) throws IOException {
+        Process process = new ProcessBuilder(helper(ffmpeg).toString(), source, pipe).start();
         WasapiLoopback capture = new WasapiLoopback(process);
         Thread errors = new Thread(() -> {
             try (var reader = process.errorReader(StandardCharsets.UTF_8)) {

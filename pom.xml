@@ -6,7 +6,7 @@
 
   <groupId>org.firefly.screenrec</groupId>
   <artifactId>screenrecorder</artifactId>
-  <version>1.0.15</version>
+  <version>1.0.16</version>
   <packaging>jar</packaging>
 
   <name>ScreenRecorder</name>
@@ -14,6 +14,7 @@
 
   <properties>
     <screenrec.build.directory>target</screenrec.build.directory>
+    <screenrec.engine.directory>${project.basedir}/ffmpeg/${javafx.platform}</screenrec.engine.directory>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <maven.compiler.release>21</maven.compiler.release>
@@ -68,6 +69,10 @@
   <build>
     <directory>${screenrec.build.directory}</directory>
     <finalName>ScreenRecorder</finalName>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource><directory>src/main/version</directory><filtering>true</filtering></resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -85,7 +90,8 @@
         <version>3.2.5</version>
       </plugin>
 
-      <!-- Native engine stays outside the JAR, alongside build outputs. -->
+
+      <!-- Keep a sidecar engine for installations and development runs. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-resources-plugin</artifactId>
@@ -97,7 +103,7 @@
             <goals><goal>copy-resources</goal></goals>
             <configuration>
               <outputDirectory>${project.build.directory}/ffmpeg/${javafx.platform}</outputDirectory>
-              <resources><resource><directory>${project.basedir}/ffmpeg/${javafx.platform}</directory><filtering>false</filtering></resource></resources>
+              <resources><resource><directory>${screenrec.engine.directory}</directory><filtering>false</filtering></resource></resources>
             </configuration>
           </execution>
         </executions>
@@ -147,6 +153,23 @@
         <javafx.platform>linux</javafx.platform>
       </properties>
     </profile>
+    <profile>
+      <id>mac-arm64</id>
+      <activation>
+        <os><family>mac</family><arch>aarch64</arch></os>
+      </activation>
+      <properties><javafx.platform>mac-aarch64</javafx.platform></properties>
+    </profile>
+    <profile>
+      <id>linux-arm64</id>
+      <activation>
+        <os><family>unix</family><name>linux</name><arch>aarch64</arch></os>
+      </activation>
+      <properties>
+        <javafx.platform>linux-aarch64</javafx.platform>
+        <javafx.version>21.0.11</javafx.version>
+      </properties>
+    </profile>
 
     <!-- ============================================================
          Fat jar: shaded runnable jar (Launcher main, no JavaFX modules)
@@ -156,6 +179,21 @@
       <id>fatjar</id>
       <build>
         <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-resources-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>embed-ffmpeg</id>
+                <phase>process-resources</phase>
+                <goals><goal>copy-resources</goal></goals>
+                <configuration>
+                  <outputDirectory>${project.build.outputDirectory}/embedded-ffmpeg/${javafx.platform}</outputDirectory>
+                  <resources><resource><directory>${screenrec.engine.directory}</directory><filtering>false</filtering></resource></resources>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
           <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-shade-plugin</artifactId>

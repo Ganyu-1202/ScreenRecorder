@@ -93,6 +93,7 @@
 .text-field:focused,
 .combo-box:focused,
 .check-box:focused,
+.radio-button:focused,
 .slider:focused,
 .spinner:focused {
     -fx-focus-color: transparent;
@@ -241,7 +242,8 @@
     -fx-scale-y: 1.4;
 }
 
-.combo-box-popup > .list-view {
+.combo-box-popup > .list-view,
+.root.searchable-combo-popup {
     -fx-background-color: -surface-raised;
     -fx-background-radius: 10px;
     -fx-border-color: -border-strong;
@@ -251,18 +253,26 @@
     -fx-effect: dropshadow(gaussian, -shadow-color, 22, 0.14, 0, 8);
 }
 
-.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell {
+.searchable-combo-popup > .list-view {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell,
+.searchable-combo-popup .list-cell {
     -fx-background-color: transparent;
     -fx-background-radius: 6px;
     -fx-text-fill: -text-primary;
     -fx-padding: 8 10;
 }
 
-.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:hover {
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:hover,
+.searchable-combo-popup .list-cell:filled:hover {
     -fx-background-color: -surface-hover;
 }
 
-.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected {
+.combo-box-popup > .list-view > .virtual-flow > .clipped-container > .sheet > .list-cell:filled:selected,
+.searchable-combo-popup .list-cell:filled:selected {
     -fx-background-color: -accent-soft;
     -fx-text-fill: -accent-text;
 }
@@ -312,10 +322,11 @@
 }
 
 /* --------------------------------------------------------------------------
-   Checkboxes — custom visual
+   Checkboxes and radio buttons
    -------------------------------------------------------------------------- */
 
-.check-box {
+.check-box,
+.radio-button {
     -fx-text-fill: -text-primary;
     -fx-font-size: 13px;
 }
@@ -361,6 +372,46 @@
     -fx-max-height: 11;
     -fx-scale-x: 1;
     -fx-scale-y: 1;
+}
+
+.radio-button > .radio {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-color: -text-tertiary;
+    -fx-border-radius: 10px;
+    -fx-border-width: 1.5;
+    -fx-padding: 0;
+    -fx-min-width: 20;
+    -fx-pref-width: 20;
+    -fx-max-width: 20;
+    -fx-min-height: 20;
+    -fx-pref-height: 20;
+    -fx-max-height: 20;
+}
+
+.radio-button > .radio > .dot {
+    -fx-opacity: 0;
+}
+
+.radio-button:hover > .radio {
+    -fx-border-color: -accent-hover;
+}
+
+.radio-button:selected > .radio {
+    -fx-border-color: -accent;
+    -fx-border-width: 4.5;
+}
+
+.radio-button:focused > .radio {
+    -fx-border-color: -text-tertiary, -border-focus;
+    -fx-border-insets: 0, -3;
+    -fx-border-radius: 10px, 13px;
+    -fx-border-width: 1.5, 1;
+}
+
+.radio-button:selected:focused > .radio {
+    -fx-border-color: -accent, -border-focus;
+    -fx-border-width: 4.5, 1;
 }
 
 /* --------------------------------------------------------------------------

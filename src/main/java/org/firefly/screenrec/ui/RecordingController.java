@@ -251,7 +251,7 @@ public final class RecordingController {
             boolean started = session.start();
             FxScheduler.run(() -> finishStart(session, target, started));
         };
-        if (org.firefly.screenrec.util.PlatformUtils.isWayland()) {
+        if (org.firefly.screenrec.util.PlatformUtils.isWayland() || (systemAudio != null && systemAudio.isApplicationAudio())) {
             FxScheduler.background(launch);
         } else {
             finishStart(session, target, session.start());

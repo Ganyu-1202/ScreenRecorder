@@ -1,5 +1,7 @@
 package org.firefly.screenrec.core.recorder;
 
+import org.firefly.screenrec.core.audio.PulseApplicationAudio;
+
 import org.firefly.screenrec.util.Log;
 import org.firefly.screenrec.util.ProcessRunner;
 import javafx.beans.property.ReadOnlyObjectProperty;
@@ -44,8 +46,10 @@ public final class RecordingSession {
     private final RecordingProfile profile;
     private final Path ffmpegBinary;
     private volatile org.firefly.screenrec.core.audio.WasapiLoopback loopback;
+    private volatile PulseApplicationAudio pulseApplicationAudio;
     private synchronized void closeLoopback() {
         if (loopback != null) { loopback.close(); loopback = null; }
+        if (pulseApplicationAudio != null) { pulseApplicationAudio.close(); pulseApplicationAudio = null; }
     }
     private volatile LinuxPortalCapture portal;
     private synchronized void closePortal() {
@@ -210,15 +214,20 @@ public final class RecordingSession {
             return false;
         }
 
+        var systemAudio = profile.audio().systemAudio();
         List<String> command;
         try {
             if (org.firefly.screenrec.util.PlatformUtils.isWayland()) {
                 portal = LinuxPortalCapture.open(ffmpegBinary, profile);
                 commandBuilder.portalInput(portal.input());
             }
+            if (profile.format().supportsAudio() && systemAudio != null
+                    && PulseApplicationAudio.FORMAT.equals(systemAudio.ffmpegInputFormat())) {
+                pulseApplicationAudio = PulseApplicationAudio.start(systemAudio);
+                commandBuilder.applicationAudioInputs(pulseApplicationAudio.inputs());
+            }
             command = new java.util.ArrayList<>(commandBuilder.build(profile));
         } catch (Exception e) { fail(e.getMessage()); return false; }
-        var systemAudio = profile.audio().systemAudio();
         if (profile.format().supportsAudio() && systemAudio != null
                 && "wasapi-loopback".equals(systemAudio.ffmpegInputFormat())) {
             String pipe = "\\\\.\\pipe\\ScreenRecorder-" + java.util.UUID.randomUUID();
@@ -297,6 +306,7 @@ public final class RecordingSession {
             return false;
         }
         if (loopback != null) loopback.pause(true);
+        if (pulseApplicationAudio != null) pulseApplicationAudio.pause(true);
         boolean suspended = suspendProcess(h);
         synchronized (lock) {
             pausedAt = Instant.now();
@@ -322,6 +332,7 @@ public final class RecordingSession {
             resumeProcess(h);
         }
         if (loopback != null) loopback.pause(false);
+        if (pulseApplicationAudio != null) pulseApplicationAudio.pause(false);
         setState(RecordingState.RECORDING);
         Log.info("Recording resumed");
         return true;
@@ -351,6 +362,7 @@ public final class RecordingSession {
             // If we were paused, make sure the process is running so it can flush.
             resumeProcess(h);
             if (loopback != null) loopback.pause(false);
+            if (pulseApplicationAudio != null) pulseApplicationAudio.pause(false);
             clean = h.stopGracefully(graceMillis);
         }
         closePortal();

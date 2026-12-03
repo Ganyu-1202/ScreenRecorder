@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH="/usr/sbin:/sbin:$PATH"
-VERSION=${VERSION:-1.0.15}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+VERSION=${VERSION:-$(python3 -c 'import xml.etree.ElementTree as x; print(x.parse("pom.xml").getroot().findtext("{*}version"))')}
 [[ $(uname -m) == x86_64 ]] || { echo 'This recipe currently targets x86_64 Linux' >&2; exit 1; }
 ENGINE="$ROOT/ffmpeg/linux"
 for tool in ffmpeg ffprobe portal-capture x11-windows tray-indicator; do
@@ -22,7 +22,10 @@ cp -a "$ENGINE" "$APP/usr/share/screenrecorder/ffmpeg/linux"
 JAVA_HOME=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")}
 "$JAVA_HOME/bin/jlink" --add-modules java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported,jdk.crypto.ec \
  --strip-debug --no-header-files --no-man-pages --output "$APP/usr/runtime"
-cp "$(command -v gst-launch-1.0)" "$(command -v pactl)" "$APP/usr/bin/"
+for tool in gst-launch-1.0 pactl parec; do
+ command -v "$tool" >/dev/null || { echo "Missing build dependency: $tool" >&2; exit 1; }
+ cp "$(command -v "$tool")" "$APP/usr/bin/"
+done
 GST_PLUGINS=$(pkg-config --variable=pluginsdir gstreamer-1.0 2>/dev/null || echo /usr/lib/x86_64-linux-gnu/gstreamer-1.0)
 for plugin in coreelements pipewire videorate y4menc videotestsrc; do
  cp "$GST_PLUGINS/libgst$plugin.so" "$APP/usr/lib/gstreamer-1.0/"

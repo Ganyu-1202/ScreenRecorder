@@ -35,8 +35,13 @@ public final class FfmpegCommandBuilder {
      */
     private Boolean cudaUploadChecked;
     private Path portalInput;
+    private List<AudioDevice> applicationAudioInputs = List.of();
 
     public FfmpegCommandBuilder portalInput(Path input) { this.portalInput = input; return this; }
+
+    public void applicationAudioInputs(List<AudioDevice> inputs) {
+        applicationAudioInputs = List.copyOf(inputs);
+    }
 
     public FfmpegCommandBuilder(Path ffmpegPath) {
         this.ffmpegPath = ffmpegPath;
@@ -66,12 +71,24 @@ public final class FfmpegCommandBuilder {
         // apparently healthy output FPS through duplicated frames.
         AudioConfig audio = profile.audio();
         List<String> audioFilters = new ArrayList<>();
-        int micInputIndex = -1, sysInputIndex = -1, inputIndex = 0;
+        int micInputIndex = -1, inputIndex = 0;
+        String systemAudioInput = null;
         if (profile.format().supportsAudio() && audio.hasMicrophone()) {
             addAudioInput(cmd, audio.microphone()); micInputIndex = inputIndex++;
         }
         if (profile.format().supportsAudio() && audio.hasSystemAudio()) {
-            addAudioInput(cmd, audio.systemAudio()); sysInputIndex = inputIndex++;
+            List<AudioDevice> inputs = applicationAudioInputs.isEmpty() ? List.of(audio.systemAudio()) : applicationAudioInputs;
+            StringBuilder labels = new StringBuilder();
+            for (AudioDevice input : inputs) {
+                addAudioInput(cmd, input);
+                labels.append('[').append(inputIndex++).append(":a]");
+            }
+            systemAudioInput = labels.toString();
+            if (inputs.size() > 1) {
+                audioFilters.add(systemAudioInput + "amix=inputs=" + inputs.size()
+                        + ":duration=longest:dropout_transition=0:normalize=0[appAudio]");
+                systemAudioInput = "[appAudio]";
+            }
         }
         int videoInputIndex = inputIndex;
         cmd.add("-thread_queue_size"); cmd.add("16");
@@ -92,7 +109,7 @@ public final class FfmpegCommandBuilder {
         // ---- Encoding options ----
         EncoderBackend encoder = resolveEncoder(profile);
         addVideoEncoding(cmd, profile, encoder);
-        addAudioEncoding(cmd, profile, audio, micInputIndex, sysInputIndex, audioFilters);
+        addAudioEncoding(cmd, profile, audio, micInputIndex, systemAudioInput, audioFilters);
 
         // ---- Filters ----
         List<String> allFilters = new ArrayList<>(videoFilters);
@@ -383,6 +400,10 @@ public final class FfmpegCommandBuilder {
             cmd.add("-i"); cmd.add(device.ffmpegInputName());
             return;
         }
+        if ("s16le".equals(device.ffmpegInputFormat())) {
+            cmd.addAll(List.of("-probesize", "4096", "-analyzeduration", "1",
+                    "-ar", String.valueOf(device.sampleRate()), "-ac", String.valueOf(device.channels())));
+        }
         cmd.add("-f");
         cmd.add(device.ffmpegInputFormat());
         cmd.add("-i");
@@ -390,7 +411,7 @@ public final class FfmpegCommandBuilder {
     }
 
     private void addAudioEncoding(List<String> cmd, RecordingProfile profile, AudioConfig audio,
-                                  int micIndex, int sysIndex, List<String> filters) {
+                                  int micIndex, String systemAudioInput, List<String> filters) {
         if (!profile.format().supportsAudio() || !audio.hasAny()) {
             return;
         }
@@ -398,7 +419,7 @@ public final class FfmpegCommandBuilder {
         if (audio.hasBoth()) {
             // Volume-adjust both inputs, then mix down.
             String micChain = "[" + micIndex + ":a]volume=" + fmt(audio.micGain()) + "[a1]";
-            String sysChain = "[" + sysIndex + ":a]volume=" + fmt(audio.systemGain()) + "[a2]";
+            String sysChain = systemAudioInput + "volume=" + fmt(audio.systemGain()) + "[a2]";
             filters.add(micChain);
             filters.add(sysChain);
             String mix = "[a1][a2]amix=inputs=2:duration=longest"
@@ -409,7 +430,7 @@ public final class FfmpegCommandBuilder {
                     + ",aformat=sample_fmts=fltp:sample_rates=" + audio.sampleRate()
                     + ":channel_layouts=" + (audio.mixToMono() ? "mono" : "stereo") + "[aout]");
         } else if (audio.hasSystemAudio()) {
-            filters.add("[" + sysIndex + ":a]volume=" + fmt(audio.systemGain())
+            filters.add(systemAudioInput + "volume=" + fmt(audio.systemGain())
                     + ",aformat=sample_fmts=fltp:sample_rates=" + audio.sampleRate()
                     + ":channel_layouts=" + (audio.mixToMono() ? "mono" : "stereo") + "[aout]");
         }

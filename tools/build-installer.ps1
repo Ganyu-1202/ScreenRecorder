@@ -1,6 +1,7 @@
-param([string]$Version = "1.0.15", [string]$JarPath = "")
+param([string]$Version = "", [string]$JarPath = "")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
+if (!$Version) { $Version = ([xml](Get-Content (Join-Path $Root "pom.xml") -Raw)).project.version }
 $Cache = Join-Path $PSScriptRoot "packaging-cache"
 $JPackage = if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\jpackage.exe"))) {
     Join-Path $env:JAVA_HOME "bin\jpackage.exe"
@@ -24,6 +25,7 @@ New-Item $Bin -ItemType Directory -Force | Out-Null
 Copy-Item $Jar $InputDir
 Get-ChildItem $Engine.FullName -File | Where-Object { $_.Extension -eq ".dll" -or $_.Name -in @("ffmpeg.exe", "ffprobe.exe", "wasapi-loopback.exe") } | Copy-Item -Destination $Bin
 Copy-Item (Join-Path $Engine.FullName "LICENSE-FFmpeg.txt") (Join-Path $Bin "LICENSE-FFmpeg.txt")
+Copy-Item (Join-Path $Engine.FullName "checksums.json") $Bin
 Copy-Item (Join-Path $Root "tools\build-custom-ffmpeg.sh") (Join-Path $Bin "build-custom-ffmpeg.sh")
 $LicenseDir = Join-Path $Bin "licenses"
 New-Item $LicenseDir -ItemType Directory -Force | Out-Null

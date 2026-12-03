@@ -1,10 +1,14 @@
 package org.firefly.screenrec;
 
+import org.firefly.screenrec.core.audio.AudioConfig;
+import org.firefly.screenrec.core.audio.AudioDevice;
+import org.firefly.screenrec.core.audio.PulseApplicationAudio;
 import org.firefly.screenrec.core.recorder.*;
 import org.firefly.screenrec.util.PlatformUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
+import java.util.List;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.*;
@@ -37,6 +41,28 @@ class LinuxRecordingTest {
         assertTrue(cmd.contains("yuv4mpegpipe")); assertTrue(cmd.contains(fifo.toString()));
         assertFalse(cmd.contains("kmsgrab")); assertFalse(cmd.contains("x11grab"));
         assertTrue(String.join(" ",cmd).contains("crop=320:240:0:0"));
+    }
+    @Test void mixesAllApplicationStreamsBeforeCombiningWithMicrophone() {
+        assumeTrue(PlatformUtils.isLinux() && !PlatformUtils.isWayland());
+        var mic = new AudioDevice("mic", "Mic", AudioDevice.Kind.MICROPHONE, "pulse", "mic", 1, 48000);
+        var app = new AudioDevice("pid:1:app", "App", AudioDevice.Kind.APPLICATION_OUTPUT,
+                PulseApplicationAudio.FORMAT, "pid:1:app", 2, 48000);
+        var capture = RecordingProfile.builder().source(CaptureSource.region(0, 0, 320, 240))
+                .captureBackend(CaptureBackend.X11grab).encoder(EncoderBackend.LIBX264)
+                .outputFile(temp.resolve("application.mp4"))
+                .audio(AudioConfig.builder().microphone(mic).systemAudio(app).build()).build();
+        var builder = new FfmpegCommandBuilder(Path.of("ffmpeg"));
+        builder.applicationAudioInputs(List.of(
+                new AudioDevice("1", "", AudioDevice.Kind.SYSTEM_OUTPUT, "s16le", "unix:/tmp/1.sock", 2, 48000),
+                new AudioDevice("2", "", AudioDevice.Kind.SYSTEM_OUTPUT, "s16le", "unix:/tmp/2.sock", 2, 48000)));
+        var command = builder.build(capture);
+        String filters = command.get(command.indexOf("-filter_complex") + 1);
+        assertTrue(filters.contains("[3:v]"));
+        assertTrue(filters.contains("[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[appAudio]"));
+        assertTrue(filters.contains("[0:a]volume="));
+        assertTrue(filters.contains("[appAudio]volume="));
+        assertTrue(command.contains("unix:/tmp/1.sock"));
+        assertTrue(command.contains("unix:/tmp/2.sock"));
     }
     @Test void bundledFfprobeIsAccepted() {
         assumeTrue(PlatformUtils.isLinux() && Files.isExecutable(Path.of("ffmpeg/linux/ffprobe")));

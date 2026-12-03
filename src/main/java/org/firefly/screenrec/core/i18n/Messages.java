@@ -278,6 +278,15 @@ public final class Messages {
         put("record.audio", "Audio", "音频");
         put("record.microphone", "Microphone", "麦克风");
         put("record.systemAudio", "System audio", "系统声音");
+        put("record.systemAudio.device", "Playback device audio", "播放设备声音");
+        put("record.systemAudio.application", "Specific application audio", "特定程序声音");
+        put("record.systemAudio.pickApplication", "Select an audio application", "请选择要录音的程序");
+        put("record.systemAudio.searchApplication", "Search application name", "搜索程序名");
+        put("record.systemAudio.noMatchingApplications", "No matching applications", "没有匹配的程序");
+        put("record.systemAudio.noApplications", "Start playing audio in the application, then refresh audio devices.",
+                "请让目标程序开始播放声音，然后刷新音频设备。");
+        put("record.systemAudio.applicationUnavailable", "Application audio capture is unavailable. Check the audio service and refresh.",
+                "程序声音采集不可用。请检查音频服务后刷新。");
         put("record.systemAudio.desc", "Record sound from your computer",
                 "录制电脑播放的声音");
         put("record.notAvailable", "No system loopback input detected. Connect or enable a playback device and refresh.",

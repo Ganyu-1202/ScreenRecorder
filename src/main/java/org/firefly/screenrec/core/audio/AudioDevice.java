@@ -3,8 +3,7 @@ package org.firefly.screenrec.core.audio;
 import java.util.Objects;
 
 /**
- * A selectable audio input, either a physical microphone or a system-audio
- * loopback device.
+ * A selectable microphone, playback device, or application audio input.
  */
 public final class AudioDevice {
 
@@ -12,7 +11,9 @@ public final class AudioDevice {
         /** A regular input device (microphone, line-in, USB interface). */
         MICROPHONE,
         /** Speakers/system output captured via a loopback device. */
-        SYSTEM_OUTPUT
+        SYSTEM_OUTPUT,
+        /** Output from a selected application. */
+        APPLICATION_OUTPUT
     }
 
     private final String id;
@@ -70,7 +71,11 @@ public final class AudioDevice {
     }
 
     public boolean isSystemAudio() {
-        return kind == Kind.SYSTEM_OUTPUT;
+        return kind == Kind.SYSTEM_OUTPUT || isApplicationAudio();
+    }
+
+    public boolean isApplicationAudio() {
+        return kind == Kind.APPLICATION_OUTPUT;
     }
 
     @Override

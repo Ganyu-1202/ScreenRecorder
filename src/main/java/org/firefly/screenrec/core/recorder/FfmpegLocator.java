@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
  * <ol>
  *   <li>an explicit user-configured path from settings,</li>
  *   <li>executables shipped next to the application ({@code ./ffmpeg/<os>/}),</li>
+ *   <li>the engine embedded in a standalone fat JAR,</li>
  *   <li>the app-managed cache ({@code ~/.screenrecorder/ffmpeg/}),</li>
  *   <li>entries on {@code PATH},</li>
  *   <li>well-known installation directories per platform.</li>
@@ -74,13 +75,8 @@ public final class FfmpegLocator {
 
         List<Path> trusted = new ArrayList<>();
         List<Path> bundled = new ArrayList<>();
-        collectCandidates(FFMPEG, trusted, bundled);
-
-        for (Path candidate : trusted) {
-            if (verify(candidate)) {
-                return resolved(candidate);
-            }
-        }
+        var preferred = findPreferred(FFMPEG, trusted, bundled);
+        if (preferred.isPresent()) return resolved(preferred.get());
 
         Path best = null;
         int bestScore = Integer.MIN_VALUE;
@@ -166,12 +162,13 @@ public final class FfmpegLocator {
         if (resolvedFfprobe != null) {
             return Optional.of(resolvedFfprobe);
         }
-        for (Path candidate : candidates(FFPROBE)) {
-            if (verify(candidate)) {
-                resolvedFfprobe = candidate.toAbsolutePath().normalize();
-                Log.info("ffprobe found: %s", resolvedFfprobe);
-                return Optional.of(resolvedFfprobe);
-            }
+        List<Path> bundled = new ArrayList<>();
+        var candidate = findPreferred(FFPROBE, new ArrayList<>(), bundled)
+                .or(() -> bundled.stream().filter(this::verify).findFirst());
+        if (candidate.isPresent()) {
+            resolvedFfprobe = candidate.get().toAbsolutePath().normalize();
+            Log.info("ffprobe found: %s", resolvedFfprobe);
+            return Optional.of(resolvedFfprobe);
         }
         Log.warn("No working ffprobe executable found");
         return Optional.empty();
@@ -222,7 +219,7 @@ public final class FfmpegLocator {
         try {
             Path cache = PlatformUtils.ffmpegCacheDir().toAbsolutePath().normalize();
             Path normalized = binary.toAbsolutePath().normalize();
-            if (normalized.startsWith(cache)) return true;
+            if (normalized.startsWith(cache) || normalized.startsWith(EmbeddedFfmpeg.cacheDirectory().toAbsolutePath().normalize())) return true;
             Path root = applicationRoot();
             if (root == null) return false;
             return normalized.startsWith(root.resolve("ffmpeg"))
@@ -237,13 +234,12 @@ public final class FfmpegLocator {
     // Candidate generation
     // ------------------------------------------------------------------
 
-    private List<Path> candidates(String tool) {
-        List<Path> trusted = new ArrayList<>();
-        List<Path> bundled = new ArrayList<>();
-        collectCandidates(tool, trusted, bundled);
-        List<Path> all = new ArrayList<>(trusted);
-        all.addAll(bundled);
-        return all;
+    private Optional<Path> findPreferred(String tool, List<Path> trusted, List<Path> bundled) {
+        List<Path> shipped = new ArrayList<>();
+        collectCandidates(tool, shipped, trusted, bundled);
+        return shipped.stream().filter(this::verify).findFirst()
+                .or(() -> EmbeddedFfmpeg.find(tool + PlatformUtils.exeSuffix()).filter(this::verify))
+                .or(() -> trusted.stream().filter(this::verify).findFirst());
     }
 
     /**
@@ -251,29 +247,29 @@ public final class FfmpegLocator {
      * binary, app cache, PATH) and {@code bundled} with third-party copies found
      * by scanning application folders.
      */
-    private void collectCandidates(String tool, List<Path> trusted, List<Path> bundled) {
+    private void collectCandidates(String tool, List<Path> shipped, List<Path> trusted, List<Path> bundled) {
         Set<Path> known = new LinkedHashSet<>();
         String exe = tool + PlatformUtils.exeSuffix();
 
         // 1. Explicit configuration
         Path explicit = tool.equals(FFMPEG) ? explicitFfmpeg : explicitFfprobe;
         if (explicit != null) {
-            trusted.add(explicit);
+            shipped.add(explicit);
         }
 
         // 2. Shipped next to the app: ./ffmpeg/<platform>/ffmpeg[.exe]
         Path appDir = applicationRoot();
         if (appDir != null) {
-            trusted.add(appDir.resolve("ffmpeg").resolve(PlatformUtils.platformKey()).resolve(exe));
-            trusted.add(appDir.resolve("ffmpeg").resolve(exe));
-            trusted.add(appDir.resolve("tools").resolve("ffmpeg").resolve(exe));
-            trusted.add(appDir.resolve(exe));
+            shipped.add(appDir.resolve("ffmpeg").resolve(PlatformUtils.platformKey()).resolve(exe));
+            shipped.add(appDir.resolve("ffmpeg").resolve(exe));
+            shipped.add(appDir.resolve("tools").resolve("ffmpeg").resolve(exe));
+            shipped.add(appDir.resolve(exe));
         }
 
         // Development runs use the same project-owned engine as installers.
         Path project = Paths.get(System.getProperty("user.dir", ".")).toAbsolutePath().normalize();
         if (Files.isRegularFile(project.resolve("pom.xml"))) {
-            trusted.add(project.resolve("ffmpeg").resolve(PlatformUtils.platformKey()).resolve(exe));
+            shipped.add(project.resolve("ffmpeg").resolve(PlatformUtils.platformKey()).resolve(exe));
         }
 
         // 3. App-managed cache — this is where FfmpegDownloader installs its
@@ -301,6 +297,7 @@ public final class FfmpegLocator {
         bundled.addAll(knownInstallDirs(tool));
 
         // Only keep things that actually exist on disk, plus bare names for PATH lookup.
+        filterExisting(shipped, known);
         filterExisting(trusted, known);
         filterExisting(bundled, known);
     }

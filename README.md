@@ -2,7 +2,7 @@
 
 基于 **Java 21 + JavaFX 21 + FFmpeg** 的屏幕录制应用，提供深浅色主题、系统原生窗口边框、硬件编码、音频混音、素材库和内置预览／裁剪。
 
-> **Windows x64 与 Linux x86_64 共用 Java 源码，原生引擎和打包流程按平台分离。** Windows 已有自包含安装流程；Linux 已提供项目专用引擎与 AppImage，并完成本地 X11 双屏环境验证。Wayland 已接入 Portal + PipeWire，但尚未完成真实桌面录制验收；macOS 发行适配尚未完成。不能把 Linux 测试通过等同于 Windows/macOS 回归通过。
+> Windows、Linux 和 macOS 共用 Java 源码。独立 JAR 按系统与架构发行，内置对应版本的 FFmpeg 和 ffprobe。Windows x64 安装包和 Linux x86_64 AppImage 另带 Java 运行时及原生助手。macOS 和 Linux ARM64 的录制兼容性仍需在对应设备上验证。
 
 ## 目录
 
@@ -35,7 +35,9 @@
 
 - Windows 麦克风通过 **DirectShow** 枚举和采集。
 - 从 **1.0.12** 起，Windows 系统声音优先使用 **WASAPI loopback**：直接显示已启用的耳机、扬声器、显示器音频等播放端点，不要求启用立体声混音或安装虚拟声卡。
-- 系统声音应选择 **Windows 实际播放声音的输出设备**。选择扬声器不会自动采集另一副耳机的声音。
+- 系统声音默认使用「播放设备声音」，采集所选耳机、扬声器等输出设备的混合音频。
+- Windows Build 20348 或以上（例如 Windows 11）可切换到「特定程序声音」，选择正在运行的程序，采集该进程及其子进程的音频。启动新程序后可点击「刷新音频设备」更新列表。
+- Linux 的「特定程序声音」需要 PulseAudio 或 PipeWire-Pulse 服务。AppImage 自带 `pactl` 和 `parec`，从源码运行时可通过 `pulseaudio-utils` 提供这两个工具。让目标程序开始播放后刷新列表，再选择程序。录制会采集该程序在录制开始时已有的播放流。
 - 麦克风与系统声音独立选择、独立增益，混合为单轨；可设置单声道。
 - 插拔设备后使用录制页的 **刷新音频设备**。录制中不支持自动迁移到新输出设备；更换输出后应停止、刷新、重新选择并开始新录制。
 - 若没有枚举到 WASAPI 输出端点，保留原有 DirectShow 回环输入作为兼容回退。普通麦克风不应当作系统播放声音来源。
@@ -60,7 +62,7 @@
 | JavaFX 主体与设置 | 原有实现；本轮修改尚未真机回归 | 已完成本地 X11 界面验证 | 可复用，需本机验证 |
 | 屏幕采集 | 定制 `ddagrab` / `gdigrab` | X11 `x11grab` 已实测；Wayland Portal + PipeWire 待桌面验收 | 存在 AVFoundation 路径，未完成发行验证 |
 | 麦克风 | DirectShow | PulseAudio / PipeWire-Pulse | AVFoundation 路径 |
-| 系统播放声音 | WASAPI loopback，兼容回环输入回退 | PulseAudio 输出 monitor 源，兼容 PipeWire-Pulse；目标设备仍需实测 | 现有路径依赖 BlackHole 等虚拟回环设备 |
+| 系统播放声音 | WASAPI 播放设备回环及进程回环，保留兼容输入回退 | PulseAudio／PipeWire-Pulse 播放设备监视源及程序播放流 | 现有路径依赖 BlackHole 等虚拟回环设备 |
 | 悬浮栏捕获排除 | Windows 原生桥接，依赖系统及后端 | 未实现；可关闭悬浮栏 | 未实现 |
 | 托盘 | AWT SystemTray | GTK/AppIndicator 助手；依赖桌面托盘协议支持 | 需本机验证 |
 | 随包原生引擎／发行流程 | `ffmpeg/win` 与 Windows 安装脚本 | `ffmpeg/linux` 与 AppImage 构建脚本 | 未提供完整发行流程 |
@@ -77,7 +79,7 @@
 
 **主窗口改为系统原生边框：** 最大化、最小化、还原、标题栏拖动与边缘缩放由操作系统处理；Linux GTK 存在异常恢复尺寸时进行限定补偿。录制覆盖层仍使用专用无边框窗口。
 
-本次 Windows Maven 测试为 **43 项、0 失败、0 错误、10 项跳过**；另验证打包应用的原生系统菜单最大化、最小化、还原及工作区边界。Linux 在 Xvfb/Openbox 上对最终 AppImage 验证了标题、图标、最大化、最小化后恢复、原位还原、标题栏拖动和右侧缩放；引擎版本检查和 GStreamer 自检通过。跳过的原生采集测试、macOS、真实 Wayland 桌面、其他窗口管理器、旧版 glibc 及干净机器安装升级仍不在本次验收范围。
+1.0.15 的窗口回归验证覆盖了 Windows 原生系统菜单、最大化、最小化、还原和工作区边界。Linux 在 Xvfb/Openbox 上验证了标题、图标、最大化、最小化后恢复、原位还原、标题栏拖动和右侧缩放。1.0.16 的 AppImage 通过了引擎版本与 GStreamer 自检。真实 Wayland 桌面、其他窗口管理器、旧版 glibc 及干净机器安装升级仍需测试。
 
 ## 开发与运行
 
@@ -123,13 +125,13 @@ mvn javafx:run
 **请整体保留并跟踪 `ffmpeg/win/`，不要只复制 ffmpeg.exe。** 当前目录包含：
 
 - `ffmpeg.exe`、`ffprobe.exe` 和配套 shared DLL；
-- `wasapi-loopback.exe`：枚举 Windows 播放端点，采集所选端点的原生音频，通过本地命名管道交给 FFmpeg；
+- `wasapi-loopback.exe`：枚举 Windows 播放端点和程序，将所选端点或程序的音频通过本地命名管道交给 FFmpeg；
 - `screenrec-capture.dll`：在应用进程内调用 Win32 窗口捕获排除 API；
 - 许可证、构建配方、FFmpeg 补丁及原生文件 SHA-256 清单 `checksums.json`。
 
 FFmpeg 含 `tools/ddagrab-desktop.patch` 与 `tools/gdigrab-cursor.patch`；后者**没有被证明能消除 GDI 实际桌面光标闪烁**。可用的单输出 GPU 路径是当前避免该问题的方案。
 
-Maven 在 `process-resources` 阶段仅把项目 `ffmpeg/` 下当前平台的引擎目录复制到构建目录。Windows 安装脚本也从项目目录获取引擎，不依赖构建缓存中的另一份 FFmpeg。
+Maven 可将项目引擎复制到构建目录的 `ffmpeg/`，供本地开发使用。`fatjar` 会把指定平台的引擎及同目录的依赖写入 JAR。Windows 安装包和 Linux AppImage 将项目引擎作为原生文件随包分发。
 
 重新编译辅助程序需 Windows x64 MinGW-w64 工具链：
 
@@ -156,32 +158,57 @@ mvn test "-Dpreview.ffmpeg=D:/path/to/ScreenRecorder/ffmpeg/win/ffmpeg.exe"
 
 ## 打包
 
+### 1.0.16 发行产物
+
+| 文件 | 平台 | 随包组件 |
+| --- | --- | --- |
+| `ScreenRecorder-1.0.16-<平台>-<架构>.jar` | Windows x64，Linux x64／ARM64，macOS Intel／Apple 芯片 | 内置对应平台的 JavaFX、FFmpeg 和 ffprobe。需要 Java 21。 |
+| `ScreenRecorder-1.0.16.exe` | Windows x64 | 自包含 EXE 安装包，附带 Java 21 运行时、JavaFX、FFmpeg 和原生助手。 |
+| `ScreenRecorder-1.0.16.msi` | Windows x64 | 自包含 MSI 安装包，内含与 EXE 相同的应用和运行组件。 |
+| `ScreenRecorder-1.0.16-x86_64.AppImage` | Linux x86_64 | Java 21 运行时、JavaFX、FFmpeg、原生助手、GStreamer、PipeWire 客户端模块及 `pactl`、`parec`。 |
+
+本地发行产物汇总到 `target/release-1.0.16/`。Maven 项目版本同时用于应用的「关于」页和打包脚本的默认版本。
+
 ### 可执行 JAR
+
+按运行机器的系统和 Java 架构选择文件。
+
+| 系统与架构 | JAR 文件名 | 构建时的 `javafx.platform` |
+| --- | --- | --- |
+| Windows x64 | `ScreenRecorder-1.0.16-windows-x64.jar` | `win` |
+| Linux x64 | `ScreenRecorder-1.0.16-linux-x64.jar` | `linux` |
+| Linux ARM64 | `ScreenRecorder-1.0.16-linux-arm64.jar` | `linux-aarch64` |
+| macOS Intel | `ScreenRecorder-1.0.16-macos-x64.jar` | `mac` |
+| macOS Apple 芯片 | `ScreenRecorder-1.0.16-macos-arm64.jar` | `mac-aarch64` |
+
+安装对应架构的 Java 21 即可启动。首次使用随包引擎时，应用会将 FFmpeg、ffprobe 和该包所带的依赖解压到 `~/.screenrecorder/embedded-ffmpeg/`。以下以 Windows x64 文件名为例。
+
+```text
+java -version
+java -jar ScreenRecorder-1.0.16-windows-x64.jar
+```
+
+独立 JAR 仍使用宿主系统的图形和音频服务。Windows x64 随包提供 WASAPI 和悬浮栏排除助手。Linux 上按程序录音仍需 `pactl` 和 `parec`，Wayland 录屏还需对应架构的 `portal-capture`、GStreamer 和可用的桌面门户及 PipeWire。Linux x64 AppImage 已包含这些应用组件。macOS 使用 AVFoundation，并需在系统设置中授权屏幕录制及所需的麦克风权限。
+
+Windows x64 JAR 使用项目 FFmpeg 9.0.2。Linux x64 JAR 使用项目 FFmpeg 8.0.1，并附带编解码器及引擎共享库。Linux ARM64 JAR 使用 BtbN 的 FFmpeg 8.1 构建。两个 macOS JAR 使用 `ffmpeg-static` 的 `b6.1.1` 发行文件。引擎来源及许可证随 JAR 保存。Apple 芯片版、Intel Mac 版和 Linux ARM64 版已核对内置二进制的架构，录制功能仍需在对应系统上实测。
+
+从源码构建时，确保引擎目录包含目标架构的 FFmpeg、ffprobe 和所需库。Windows x64 默认使用 `ffmpeg/win/`，跨平台打包时按上表设置 `-Djavafx.platform`，并通过 `-Dscreenrec.engine.directory` 指定已准备好的引擎目录。每个目标使用单独的构建目录。Linux ARM64 构建使用 `-Pfatjar,linux-arm64`，以选用提供 ARM64 原生库的 JavaFX 21.0.11。
 
 ```powershell
 mvn -Pfatjar clean package
-java -jar target/ScreenRecorder.jar
+mvn -Pfatjar "-Djavafx.platform=mac-aarch64" "-Dscreenrec.engine.directory=C:/path/to/macos-arm64-engine" "-Dscreenrec.build.directory=target/jars/macos-arm64" -DskipTests package
 ```
 
-产物为 `target/ScreenRecorder.jar`。Fat JAR 包含依赖和构建平台匹配的 JavaFX 资源，但仍需要 Java 运行时及外置原生引擎；它不是一个通用于所有系统和架构的独立文件。
-
-单独分发时保持目录结构：
-
-```text
-发行目录/
-├── ScreenRecorder.jar
-└── ffmpeg/
-    └── win/                 # 完整引擎、DLL、辅助程序与许可证
-```
+默认构建产物为 `target/ScreenRecorder.jar`。分发时使用包含系统及架构的名称，便于选用正确的 JavaFX 原生库。
 
 ### Windows 自包含安装包
 
 ```powershell
 mvn -Pfatjar clean package
-.\tools\build-installer.ps1 -Version 1.0.15
+.\tools\build-installer.ps1 -Version 1.0.16
 
 # 或明确指定其他构建目录的 JAR
-.\tools\build-installer.ps1 -Version 1.0.15 -JarPath D:\path\to\ScreenRecorder.jar
+.\tools\build-installer.ps1 -Version 1.0.16 -JarPath D:\path\to\ScreenRecorder.jar
 ```
 
 当前脚本使用 `jlink` 裁剪运行时并通过 `jpackage` 同时生成 EXE、MSI 安装包及应用镜像，携带 Java、JavaFX、FFmpeg 和两个原生辅助程序，正常运行无须用户另装 Java／FFmpeg。
@@ -198,9 +225,9 @@ mvn -Pfatjar clean package
 
 ### Linux / macOS
 
-Linux 已提供自包含 AppImage 构建流程，产物为 `target/ScreenRecorder-1.0.15-x86_64.AppImage`，详见 [Linux / AppImage](#linux--appimagewindows-与-linux-共用源码)。正常使用无需另外安装 Java 或 FFmpeg，但仍依赖兼容的系统基础服务。
+Linux 已提供自包含 AppImage 构建流程，产物为 `target/ScreenRecorder-1.0.16-x86_64.AppImage`，详见 [Linux / AppImage](#linux--appimagewindows-与-linux-共用源码)。正常使用无需另外安装 Java 或 FFmpeg，但仍依赖兼容的系统基础服务。
 
-Linux `.deb`/`.rpm`、macOS `.dmg`/`.app` 尚未提供完整发行流程。macOS 仍需准备匹配架构的 JDK、JavaFX、FFmpeg 并验证权限和音频回环。生成包文件不代表所有平台功能和兼容性已验收。
+Linux `.deb`/`.rpm`、macOS `.dmg`/`.app` 尚未提供。macOS JAR 已包含匹配架构的 JavaFX 和 FFmpeg，运行时需要对应架构的 Java 21。
 
 ## 项目结构
 
@@ -305,22 +332,22 @@ FFmpeg、x264/x265、Java/JavaFX 及其他第三方组件保留各自许可。�
 
 ### 直接运行
 
-构建产物为 `target/ScreenRecorder-1.0.15-x86_64.AppImage`：
+构建产物为 `target/ScreenRecorder-1.0.16-x86_64.AppImage`：
 
 ```bash
-chmod +x ScreenRecorder-1.0.15-x86_64.AppImage
-./ScreenRecorder-1.0.15-x86_64.AppImage
+chmod +x ScreenRecorder-1.0.16-x86_64.AppImage
+./ScreenRecorder-1.0.16-x86_64.AppImage
 # 不支持 FUSE 的环境：
-./ScreenRecorder-1.0.15-x86_64.AppImage --appimage-extract-and-run
+./ScreenRecorder-1.0.16-x86_64.AppImage --appimage-extract-and-run
 # 查看内置引擎版本，无需系统 FFmpeg / Java：
-./ScreenRecorder-1.0.15-x86_64.AppImage --appimage-extract-and-run --engine-version
+./ScreenRecorder-1.0.16-x86_64.AppImage --appimage-extract-and-run --engine-version
 ```
 
 AppImage 内置 Java 21 runtime、JavaFX 原生库、项目专用 FFmpeg / ffprobe、
 X11 窗口助手、Wayland Portal 助手、GTK/AppIndicator 托盘助手及客户端库、GStreamer 必要插件、PipeWire 客户端模块、
-PulseAudio 客户端与递归解析的共享库。不需要用户安装 FFmpeg、Java、pactl 或 GStreamer。
+PulseAudio 的 `pactl`、`parec` 与递归解析的共享库。系统仍需提供兼容的桌面会话、音频服务和基础系统库。
 Windows 的 `ffmpeg/win` 和 Windows 原生后端保持独立；Linux 引擎位于 `ffmpeg/linux`。
-Maven 仅复制当前平台的引擎。AppImage 在只读挂载目录查找内置引擎，录制及设置仍写入用户目录。
+AppImage 优先使用只读挂载目录内的引擎，录制及设置仍写入用户目录。
 
 ### X11 / Wayland 的行为差异
 
@@ -375,6 +402,10 @@ mvn -Dscreenrec.linux.integration=true test
 CI 配方见 `.github/workflows/linux-appimage.yml`，Wayland 授权流程仍需 GNOME/KDE/其他目标桌面人工验收。
 
 
+### 1.0.16 程序声音与选择界面
+
+Windows 与 Linux 新增「特定程序声音」。程序选择下拉框可按名称片段实时筛选，系统声音的两项单选使用跟随深浅主题和强调色的圆环。
+
 ### 1.0.15 窗口行为修复
 
 主窗口统一使用系统原生标题栏和边框，由 Windows、Linux 窗口管理器、macOS 管理最大化、最小化、还原、拖动和缩放；不再以手动修改窗口尺寸模拟最大化。标题使用 `app.name`，图标使用项目 `screen-recorder-*.png` 资源；Windows 启动器/安装包使用同系列 ICO，AppImage 使用同系列 PNG。录制状态提示保留在应用内容区。
@@ -395,16 +426,16 @@ candle -?
 
 mvn "-Pwin,fatjar" clean package
 if ($LASTEXITCODE -ne 0) { throw "Maven build failed" }
-.\tools\build-installer.ps1 -Version 1.0.15
+.\tools\build-installer.ps1 -Version 1.0.16
 ```
 
 脚本一次生成：
 
-- `target/installer-<时间戳>/output/ScreenRecorder-1.0.15.exe`：EXE 安装包。
-- `target/installer-<时间戳>/output/ScreenRecorder-1.0.15.msi`：MSI 安装包。
+- `target/installer-<时间戳>/output/ScreenRecorder-1.0.16.exe`：EXE 安装包。
+- `target/installer-<时间戳>/output/ScreenRecorder-1.0.16.msi`：MSI 安装包。
 - `target/installer-<时间戳>/image/ScreenRecorder/ScreenRecorder.exe`：免安装应用目录的启动器；分发时必须带上整个 `ScreenRecorder/` 目录，而不是只复制 EXE。
 
-安装包未签名，SmartScreen 提示不表示构建失败。构建不会自动安装或上传发布。若 PowerShell 阻止项目脚本执行，可单次使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-installer.ps1 -Version 1.0.15`。
+安装包未签名，SmartScreen 提示不表示构建失败。构建不会自动安装或上传发布。若 PowerShell 阻止项目脚本执行，可单次使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-installer.ps1 -Version 1.0.16`。
 
 ### 自行构建 Linux AppImage（x86_64）
 
@@ -432,19 +463,19 @@ chmod +x ffmpeg/linux/{ffmpeg,ffprobe,portal-capture,x11-windows,tray-indicator}
 mvn -Plinux test
 
 # 脚本自行构建 Linux fat JAR、jlink 运行时，并捆绑动态库
-VERSION=1.0.15 bash tools/build-appimage.sh
+VERSION=1.0.16 bash tools/build-appimage.sh
 
 # 检查产物和捆绑引擎，不依赖宿主机安装 Java/FFmpeg
-(cd target && sha256sum -c ScreenRecorder-1.0.15-x86_64.AppImage.sha256)
-target/ScreenRecorder-1.0.15-x86_64.AppImage --appimage-extract-and-run --engine-version
-target/ScreenRecorder-1.0.15-x86_64.AppImage --appimage-extract-and-run --capture-self-test
+(cd target && sha256sum -c ScreenRecorder-1.0.16-x86_64.AppImage.sha256)
+target/ScreenRecorder-1.0.16-x86_64.AppImage --appimage-extract-and-run --engine-version
+target/ScreenRecorder-1.0.16-x86_64.AppImage --appimage-extract-and-run --capture-self-test
 ```
 
-产物：`target/ScreenRecorder-1.0.15-x86_64.AppImage` 及 `.sha256`。有 FUSE 时可直接运行；没有 FUSE（例如部分 WSL 环境）使用 `--appimage-extract-and-run`。基于 Ubuntu 24.04 构建的产物不保证支持更老的 glibc 系统；须在计划支持的最老发行版构建并实测。公共分发 GPL 引擎时，须提供精确对应的源码及第三方许可证，不能只附上游首页链接。
+产物：`target/ScreenRecorder-1.0.16-x86_64.AppImage` 及 `.sha256`。有 FUSE 时可直接运行；没有 FUSE（例如部分 WSL 环境）使用 `--appimage-extract-and-run`。基于 Ubuntu 24.04 构建的产物不保证支持更老的 glibc 系统；须在计划支持的最老发行版构建并实测。公共分发 GPL 引擎时，须提供精确对应的源码及第三方许可证，不能只附上游首页链接。
 
 可选的隔离 X11 窗口回归（不会操作现有桌面窗口）：
 
 ```bash
 sudo apt-get install -y xvfb openbox wmctrl xdotool x11-utils
-env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a -s '-screen 0 1920x1080x24'   sh -c 'openbox >/tmp/screenrec-openbox.log 2>&1 & sleep 2; python3 tools/test-linux-window.py target/ScreenRecorder-1.0.15-x86_64.AppImage --appimage-extract-and-run'
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a -s '-screen 0 1920x1080x24'   sh -c 'openbox >/tmp/screenrec-openbox.log 2>&1 & sleep 2; python3 tools/test-linux-window.py target/ScreenRecorder-1.0.16-x86_64.AppImage --appimage-extract-and-run'
 ```

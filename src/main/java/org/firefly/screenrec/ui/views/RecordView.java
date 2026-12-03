@@ -9,6 +9,7 @@ import org.firefly.screenrec.core.recorder.VideoQuality;
 import org.firefly.screenrec.core.screen.MonitorService;
 import org.firefly.screenrec.core.screen.ScreenInfo;
 import org.firefly.screenrec.ui.RecordingController;
+import org.firefly.screenrec.ui.components.SearchableComboBox;
 import org.firefly.screenrec.ui.components.SegmentedControl;
 import org.firefly.screenrec.ui.components.ToggleSwitch;
 import org.firefly.screenrec.ui.components.UiFactory;
@@ -16,6 +17,7 @@ import org.firefly.screenrec.ui.i18n.I18n;
 import org.firefly.screenrec.ui.theme.Icons;
 import org.firefly.screenrec.util.FxScheduler;
 import org.firefly.screenrec.util.Log;
+import org.firefly.screenrec.util.PlatformUtils;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -23,7 +25,9 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.image.WritableImage;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.FlowPane;
@@ -58,6 +62,8 @@ public final class RecordView extends ScrollPane {
     private Label audioStatus;
     private ComboBox<AudioDevice> micCombo;
     private ComboBox<AudioDevice> systemCombo;
+    private ComboBox<AudioDevice> applicationAudioCombo;
+    private RadioButton deviceAudioMode, applicationAudioMode;
     private ComboBox<String> qualityCombo;
     private ComboBox<org.firefly.screenrec.core.screen.ApplicationWindowService.Window> windowCombo;
     private final org.firefly.screenrec.core.screen.ApplicationWindowService.Window manualWindowEntry =
@@ -233,15 +239,12 @@ public final class RecordView extends ScrollPane {
         sysToggle.selectedProperty().addListener((obs, old, on) -> {
             context.settings().setCaptureSystemAudio(on);
             context.saveSettings();
-            if (systemCombo != null) {
-                systemCombo.setDisable(!on);
-            }
+            updateSystemAudioControls();
         });
 
         systemCombo = new ComboBox<>();
         systemCombo.setPrefWidth(250);
         systemCombo.setConverter(deviceConverter());
-        systemCombo.setDisable(!sysToggle.isSelected());
         systemCombo.valueProperty().addListener((obs, old, dev) -> {
             if (dev != null) {
                 context.settings().setSystemAudioId(dev.id());
@@ -252,8 +255,25 @@ public final class RecordView extends ScrollPane {
         VBox sysBlock = new VBox(8);
         sysBlock.getChildren().addAll(
                 ToggleSwitch.labeledRow(I18n.t("record.systemAudio"),
-                        I18n.t("record.systemAudio.desc"), sysToggle),
-                systemCombo);
+                        I18n.t("record.systemAudio.desc"), sysToggle));
+
+        ToggleGroup systemModes = new ToggleGroup();
+        deviceAudioMode = new RadioButton(I18n.t("record.systemAudio.device"));
+        applicationAudioMode = new RadioButton(I18n.t("record.systemAudio.application"));
+        deviceAudioMode.setToggleGroup(systemModes);
+        applicationAudioMode.setToggleGroup(systemModes);
+        deviceAudioMode.setSelected(true);
+        systemModes.selectedToggleProperty().addListener((obs, old, selected) -> updateSystemAudioControls());
+        applicationAudioCombo = new SearchableComboBox<>(I18n.t("record.systemAudio.searchApplication"),
+                I18n.t("record.systemAudio.noMatchingApplications"));
+        applicationAudioCombo.setPrefWidth(250);
+        applicationAudioCombo.setMinWidth(0);
+        applicationAudioCombo.setConverter(deviceConverter());
+        applicationAudioCombo.setPromptText(I18n.t("record.systemAudio.pickApplication"));
+        if (PlatformUtils.isWindows() || PlatformUtils.isLinux()) {
+            sysBlock.getChildren().addAll(deviceAudioMode, applicationAudioMode, applicationAudioCombo);
+        }
+        sysBlock.getChildren().add(systemCombo);
 
         audioStatus = UiFactory.caption("");
         audioStatus.setWrapText(true);
@@ -501,8 +521,18 @@ public final class RecordView extends ScrollPane {
     private void startRecording() {
         CaptureSource.Kind kind = sourceSegments.getValue();
         AudioDevice mic = micCombo.isDisabled() ? null : micCombo.getValue();
-        AudioDevice sys = systemCombo.isDisabled() ? null : systemCombo.getValue();
+        AudioDevice sys = null;
+        if (sysToggle.isSelected() && !sysToggle.isDisabled()) {
+            sys = applicationAudioMode.isSelected() ? applicationAudioCombo.getValue() : systemCombo.getValue();
+            if (applicationAudioMode.isSelected() && sys == null && context.settings().resolveFormat().supportsAudio()) {
+                notify(I18n.t("record.systemAudio.pickApplication"));
+                return;
+            }
+        }
+        startRecording(kind, mic, sys);
+    }
 
+    private void startRecording(CaptureSource.Kind kind, AudioDevice mic, AudioDevice sys) {
         if (org.firefly.screenrec.util.PlatformUtils.isWayland()) {
             if (kind == CaptureSource.Kind.REGION) { startPortalRegion(mic, sys); return; }
             // The compositor, not XWayland, is authoritative for windows and displays.
@@ -630,19 +660,47 @@ public final class RecordView extends ScrollPane {
     public void refreshDevices() {
         List<AudioDevice> mics = context.microphones();
         List<AudioDevice> sys = context.systemAudioDevices();
+        List<AudioDevice> applications = context.audioApplications().orElseGet(List::of);
+        AudioDevice previousApplication = applicationAudioCombo.getValue();
 
         String micId = context.settings().getMicrophoneId();
         String sysId = context.settings().getSystemAudioId();
         micToggle.setDisable(mics.isEmpty());
-        sysToggle.setDisable(sys.isEmpty());
         micCombo.setDisable(mics.isEmpty() || !micToggle.isSelected());
-        systemCombo.setDisable(sys.isEmpty() || !sysToggle.isSelected());
-        audioStatus.setText(context.audioDevices().isEmpty() ? I18n.t("record.audio.empty")
-                : context.systemAudioDevices().isEmpty() ? I18n.t("record.notAvailable") : "");
         micCombo.getItems().setAll(mics);
         selectById(micCombo, mics, micId);
         systemCombo.getItems().setAll(sys);
         selectById(systemCombo, sys, sysId);
+        applicationAudioCombo.getItems().setAll(applications);
+        applicationAudioCombo.setValue(applications.stream().filter(app -> app.equals(previousApplication))
+                .findFirst().orElse(null));
+        updateSystemAudioControls();
+    }
+
+    private void updateSystemAudioControls() {
+        boolean applicationMode = applicationAudioMode.isSelected();
+        boolean applicationSupported = context.audioApplications().isPresent();
+        boolean hasDevices = !systemCombo.getItems().isEmpty();
+        boolean enabled = sysToggle.isSelected() && context.supportsSystemAudio();
+        sysToggle.setDisable(!context.supportsSystemAudio());
+        deviceAudioMode.setDisable(!enabled);
+        applicationAudioMode.setDisable(!enabled || (!applicationSupported && !applicationMode));
+        systemCombo.setVisible(!applicationMode);
+        systemCombo.setManaged(!applicationMode);
+        systemCombo.setDisable(!enabled || !hasDevices);
+        applicationAudioCombo.setVisible(applicationMode);
+        applicationAudioCombo.setManaged(applicationMode);
+        applicationAudioCombo.setDisable(!enabled || applicationAudioCombo.getItems().isEmpty());
+
+        String status = "";
+        if (applicationMode && enabled && !applicationSupported) {
+            status = I18n.t("record.systemAudio.applicationUnavailable");
+        } else if (applicationMode && enabled && applicationAudioCombo.getItems().isEmpty()) {
+            status = I18n.t("record.systemAudio.noApplications");
+        } else if (!applicationMode && !hasDevices) {
+            status = I18n.t(context.audioDevices().isEmpty() && !applicationSupported ? "record.audio.empty" : "record.notAvailable");
+        }
+        audioStatus.setText(status);
     }
 
     /** Re-populates the encoder list with encoders that work on this machine. */

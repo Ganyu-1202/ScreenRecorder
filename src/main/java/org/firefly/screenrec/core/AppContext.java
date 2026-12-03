@@ -2,6 +2,8 @@ package org.firefly.screenrec.core;
 
 import org.firefly.screenrec.core.audio.AudioDevice;
 import org.firefly.screenrec.core.audio.AudioDeviceService;
+import org.firefly.screenrec.core.audio.PulseApplicationAudio;
+import org.firefly.screenrec.core.audio.WasapiLoopback;
 import org.firefly.screenrec.core.media.MediaInfo;
 import org.firefly.screenrec.core.media.MediaInfoService;
 import org.firefly.screenrec.core.recorder.CaptureBackend;
@@ -52,6 +54,7 @@ public final class AppContext {
     private Path ffprobePath;
 
     private final List<AudioDevice> audioDevices = new CopyOnWriteArrayList<>();
+    private volatile Optional<List<AudioDevice>> audioApplications = Optional.empty();
 
     /** Currently active recording session, if any. */
     private final ObjectProperty<RecordingSession> activeSession =
@@ -131,6 +134,11 @@ public final class AppContext {
     public void refreshAudioDevices() {
         audioDevices.clear();
         audioDevices.addAll(AudioDeviceService.listDevices(ffmpegPath));
+        audioApplications = switch (PlatformUtils.current()) {
+            case WINDOWS -> WasapiLoopback.applications(ffmpegPath);
+            case LINUX -> PulseApplicationAudio.applications(ffmpegPath);
+            default -> Optional.empty();
+        };
         Log.info("Audio devices: " + audioDevices.size());
     }
 
@@ -244,8 +252,12 @@ public final class AppContext {
         return endpoints.isEmpty() ? audioDevices.stream().filter(AudioDevice::isSystemAudio).toList() : endpoints;
     }
 
+    public Optional<List<AudioDevice>> audioApplications() {
+        return audioApplications;
+    }
+
     public boolean supportsSystemAudio() {
-        return !systemAudioDevices().isEmpty();
+        return !systemAudioDevices().isEmpty() || audioApplications.isPresent();
     }
 
     /** Encoders actually available in the detected FFmpeg build. */
