@@ -90,9 +90,9 @@ public final class RecordingController {
      * Starts a recording of the given source, showing a countdown first when
      * one is configured.
      *
-     * @param source     what to capture
-     * @param region     region rectangle when {@code source} is REGION
-     * @param microphone selected microphone, or null for none
+     * @param sourceKind  what to capture
+     * @param region      region rectangle when {@code source} is REGION
+     * @param microphone  selected microphone, or null for none
      * @param systemAudio selected system-audio device, or null for none
      */
     public void startRecording(CaptureSource.Kind sourceKind, Rectangle2D region,
@@ -138,9 +138,6 @@ public final class RecordingController {
 
     /**
      * Opens the region selector, then starts recording the chosen area.
-     *
-     * @param screen        display to select within
-     * @param screenshot    screenshot of that display for the selection backdrop
      * @param microphone    selected microphone, or null
      * @param systemAudio   selected system-audio device, or null
      */
