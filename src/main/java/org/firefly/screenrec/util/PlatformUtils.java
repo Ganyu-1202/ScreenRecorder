@@ -92,7 +92,7 @@ public final class PlatformUtils {
 
     /** Application data root, e.g. {@code ~/.screenrecorder}. */
     public static Path appDataDir() {
-        return userHome().resolve(".screenrecorder");
+        return new AppDataDirectories(userHome()).current();
     }
 
     /** Where recording output defaults to. */

@@ -78,7 +78,7 @@ public class ScreenRecorderApp extends Application {
         // The tray needs the stage for "show window" actions.
         trayManager.install(window.stage());
 
-        // Keep the title-bar REC indicator in sync with the recorder.
+        // Keep the main recording action and tray in sync with the recorder.
         context.activeSessionProperty().addListener((obs, old, session) -> {
             boolean recording = session != null && session.isActive();
             FxScheduler.run(() -> window.updateRecordingState(recording));

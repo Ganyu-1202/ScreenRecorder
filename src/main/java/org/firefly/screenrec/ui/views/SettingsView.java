@@ -6,12 +6,14 @@ import org.firefly.screenrec.core.recorder.CaptureBackend;
 import org.firefly.screenrec.core.recorder.EncoderBackend;
 import org.firefly.screenrec.core.recorder.FfmpegDownloader;
 import org.firefly.screenrec.ui.components.SegmentedControl;
+import org.firefly.screenrec.ui.components.DataMigrationProgressWindow;
 import org.firefly.screenrec.ui.components.ToggleSwitch;
 import org.firefly.screenrec.ui.components.UiFactory;
 import org.firefly.screenrec.ui.i18n.I18n;
 import org.firefly.screenrec.ui.theme.Icons;
 import org.firefly.screenrec.ui.theme.ThemeManager;
 import org.firefly.screenrec.util.FxScheduler;
+import org.firefly.screenrec.util.AppDataDirectories;
 import org.firefly.screenrec.util.Log;
 import org.firefly.screenrec.util.PlatformUtils;
 import javafx.geometry.Insets;
@@ -30,6 +32,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
+import javafx.stage.DirectoryChooser;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -577,8 +580,64 @@ public final class SettingsView extends ScrollPane {
         openSettings.setOnAction(e -> FxScheduler.background(() ->
                 PlatformUtils.openFolder(PlatformUtils.appDataDir())));
 
-        card.getChildren().addAll(version, paths, openSettings);
+        Button changeCache = UiFactory.button(I18n.t("settings.cache.change"), Icons.FOLDER,
+                "button-subtle", "button-sm");
+        changeCache.setOnAction(e -> chooseDataDirectory(changeCache, paths));
+        HBox actions = new HBox(10, openSettings, changeCache);
+        card.getChildren().addAll(version, paths, actions);
         return card;
+    }
+
+    private void chooseDataDirectory(Button button, Label paths) {
+        var blocker = context.dataDirectoryMigrationBlocker();
+        if (blocker.isPresent()) {
+            notify(I18n.t(blocker.get()));
+            return;
+        }
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle(I18n.t("settings.cache.choose"));
+        Path current = context.settingsStore().file().getParent();
+        if (java.nio.file.Files.isDirectory(current)) chooser.setInitialDirectory(current.toFile());
+        File selected = chooser.showDialog(getScene().getWindow());
+        if (selected == null) return;
+        button.setText(I18n.t("settings.cache.moving"));
+        var progressWindow = new DataMigrationProgressWindow(getScene().getWindow(), themeManager);
+        var latestProgress = new java.util.concurrent.atomic.AtomicReference<AppDataDirectories.Progress>();
+        // Coalesce chunk updates once per frame instead of flooding the FX event queue.
+        var progressTimer = new javafx.animation.AnimationTimer() {
+            @Override public void handle(long now) {
+                var progress = latestProgress.getAndSet(null);
+                if (progress != null) progressWindow.update(progress);
+            }
+        };
+        // Block changes and other views while files are being copied in the background.
+        Node root = getScene().getRoot();
+        root.setDisable(true);
+        progressWindow.show();
+        progressTimer.start();
+        FxScheduler.background(() -> {
+            try {
+                var result = context.migrateDataDirectory(selected.toPath(), latestProgress::set);
+                FxScheduler.run(() -> {
+                    paths.setText(I18n.t("settings.title") + ": " + context.settingsStore().file() + "\n"
+                            + I18n.t("settings.engine.cache") + ": " + result.directory().resolve("ffmpeg"));
+                    refreshFfmpegStatus();
+                    notify(result.cleanupFailure() == null ? I18n.t("settings.cache.moved")
+                            : I18n.t("settings.cache.cleanupFailed", current, result.cleanupFailure().getMessage()));
+                });
+            } catch (Exception failure) {
+                Log.error("Data-directory migration failed", failure);
+                FxScheduler.run(() -> notify(failure instanceof AppDataDirectories.MigrationException known
+                        ? I18n.t(known.messageKey()) : I18n.t("settings.cache.failed", failure.getMessage())));
+            } finally {
+                FxScheduler.run(() -> {
+                    progressTimer.stop();
+                    progressWindow.close();
+                    button.setText(I18n.t("settings.cache.change"));
+                    root.setDisable(false);
+                });
+            }
+        });
     }
 
     // ------------------------------------------------------------------

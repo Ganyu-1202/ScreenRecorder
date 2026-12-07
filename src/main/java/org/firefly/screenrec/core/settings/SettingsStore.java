@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.firefly.screenrec.util.Log;
+import org.firefly.screenrec.util.AppDataDirectories;
 import org.firefly.screenrec.util.PlatformUtils;
 
 import java.io.IOException;
@@ -26,7 +27,7 @@ public final class SettingsStore {
             .enable(SerializationFeature.INDENT_OUTPUT)
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-    private final Path file;
+    private volatile Path file;
 
     public SettingsStore() {
         this(PlatformUtils.settingsFile());
@@ -38,6 +39,10 @@ public final class SettingsStore {
 
     public Path file() {
         return file;
+    }
+
+    public void relocate(Path file) {
+        synchronized (AppDataDirectories.lock()) { this.file = file; }
     }
 
     /**
@@ -76,6 +81,10 @@ public final class SettingsStore {
      * @return true on success
      */
     public boolean save(AppSettings settings) {
+        synchronized (AppDataDirectories.lock()) { return saveLocked(settings); }
+    }
+
+    private boolean saveLocked(AppSettings settings) {
         if (settings == null) {
             return false;
         }

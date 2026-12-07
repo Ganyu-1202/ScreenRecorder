@@ -333,8 +333,20 @@ public final class RecordView extends ScrollPane {
             public String toString(Integer v) { return v == null || v == 0 ? I18n.t("record.bitrateAuto") : v == -1 ? I18n.t("record.bitrateCustom") : v + " Mbps"; }
             public Integer fromString(String v) { return 0; }
         });
+        // The default list cell can clear its text during layout when the value
+        // has no preset index. Render the current value independently of that index.
+        var bitrateDisplay = new javafx.scene.control.ListCell<Integer>() {
+            @Override protected void updateItem(Integer item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(bitrateCombo.getConverter().toString(bitrateCombo.getValue()));
+                setGraphic(null);
+            }
+        };
+        bitrateCombo.setButtonCell(bitrateDisplay);
+        bitrateCombo.valueProperty().addListener((obs, old, value) ->
+                bitrateDisplay.setText(bitrateCombo.getConverter().toString(value)));
         int savedBitrate = context.settings().getVideoBitrateMbps();
-        if (!bitrateCombo.getItems().contains(savedBitrate)) bitrateCombo.getItems().add(savedBitrate);
+        // ComboBox can display a value outside its fixed list of presets.
         bitrateCombo.setValue(savedBitrate);
         bitrateCombo.setMaxWidth(Double.MAX_VALUE);
         bitrateCombo.valueProperty().addListener((obs, old, val) -> {
@@ -353,7 +365,6 @@ public final class RecordView extends ScrollPane {
                     dialog.getEditor().textProperty().addListener((o,a,b) -> validate.run()); validate.run();
                     dialog.showAndWait().ifPresent(text -> {
                         int n = Integer.parseInt(text.trim());
-                        if (!bitrateCombo.getItems().contains(n)) bitrateCombo.getItems().add(bitrateCombo.getItems().size()-1,n);
                         bitrateCombo.setValue(n);
                     });
                 });
@@ -443,7 +454,15 @@ public final class RecordView extends ScrollPane {
         recordButton = new Button(I18n.t("record.start"));
         recordButton.getStyleClass().add("record-button");
         recordButton.setGraphic(buildRecordDot());
-        recordButton.setOnAction(e -> startRecording());
+        recordButton.setOnAction(e -> {
+            if (context.activeSession() != null) {
+                recordButton.setDisable(true);
+                recordButton.setText(I18n.t("record.saving"));
+                controller.stopRecording();
+            } else {
+                startRecording();
+            }
+        });
 
         Label hint = UiFactory.caption(I18n.t("record.shortcuts"));
         hint.setOpacity(0.8);
@@ -792,9 +811,11 @@ public final class RecordView extends ScrollPane {
         return cap;
     }
 
-    /** Enables or disables the record button (used while recording). */
+    /** Switches the primary action between starting and stopping with save. */
     public void setRecordingActive(boolean active) {
-        recordButton.setDisable(active);
-        recordButton.setText(active ? I18n.t("record.recording") : I18n.t("record.start"));
+        boolean stopping = active && context.activeSession() != null
+                && context.activeSession().state() == org.firefly.screenrec.core.recorder.RecordingState.STOPPING;
+        recordButton.setDisable(stopping);
+        recordButton.setText(I18n.t(stopping ? "record.saving" : active ? "record.stopAndSave" : "record.start"));
     }
 }

@@ -28,7 +28,7 @@ public final class Log {
     private static final int BUFFER_LIMIT = 500;
 
     private static final Queue<String> BUFFER = new ConcurrentLinkedQueue<>();
-    private static final Object FILE_LOCK = new Object();
+    private static final Object FILE_LOCK = AppDataDirectories.lock();
 
     private static volatile boolean fileLogging = false;
     private static volatile Path logFile;
@@ -53,6 +53,12 @@ public final class Log {
     /** The active log file, or null when file logging is disabled. */
     public static Path logFile() {
         return logFile;
+    }
+
+    public static void relocateDataDirectory(Path source, Path destination) {
+        synchronized (FILE_LOCK) {
+            logFile = AppDataDirectories.relocated(logFile, source, destination);
+        }
     }
 
     /** Enables writing to {@code ~/.screenrecorder/logs/session.log}. */

@@ -16,6 +16,7 @@ import org.firefly.screenrec.core.recorder.RecordingSession;
 import org.firefly.screenrec.core.settings.AppSettings;
 import org.firefly.screenrec.core.settings.SettingsStore;
 import org.firefly.screenrec.util.Log;
+import org.firefly.screenrec.util.AppDataDirectories;
 import org.firefly.screenrec.util.PlatformUtils;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
@@ -40,7 +41,8 @@ public final class AppContext {
     private static AppContext instance;
 
     private final SettingsStore settingsStore;
-    private AppSettings settings;
+    private final AppDataDirectories dataDirectories = new AppDataDirectories(PlatformUtils.userHome());
+    private volatile AppSettings settings;
 
     private FfmpegLocator locator;
     private FfmpegCapabilities capabilities;
@@ -62,6 +64,8 @@ public final class AppContext {
 
     /** Guards against concurrent background FFmpeg downloads. */
     private final java.util.concurrent.atomic.AtomicBoolean downloading =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean migratingData =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private AppContext() {
@@ -119,15 +123,22 @@ public final class AppContext {
 
     /** Attempts to download FFmpeg and, on success, re-resolves everything. */
     public boolean downloadFfmpeg(FfmpegDownloader.ProgressListener progress) {
-        Optional<Path> downloaded = downloader.download(progress);
-        if (downloaded.isPresent()) {
-            settings.setFfmpegPath("");
-            settings.setFfprobePath("");
-            saveSettings();
-            resolveFfmpeg();
-            return ffmpegPath != null;
+        synchronized (AppDataDirectories.lock()) {
+            if (migratingData.get() || !downloading.compareAndSet(false, true)) return false;
         }
-        return false;
+        try {
+            Optional<Path> downloaded = downloader.download(progress);
+            if (downloaded.isPresent()) {
+                settings.setFfmpegPath("");
+                settings.setFfprobePath("");
+                saveSettings();
+                resolveFfmpeg();
+                return ffmpegPath != null;
+            }
+            return false;
+        } finally {
+            downloading.set(false);
+        }
     }
 
     /** Re-enumerates audio devices (after FFmpeg changes or on demand). */
@@ -169,28 +180,29 @@ public final class AppContext {
 
     /** Runs the FFmpeg download on a daemon thread and re-resolves on success. */
     private void autoDownloadInBackground() {
-        if (downloading.compareAndSet(false, true)) {
-            Thread worker = new Thread(() -> {
-                try {
-                    Optional<Path> downloaded = downloader.download(null);
-                    if (downloaded.isPresent()) {
-                        Log.info("Background FFmpeg download complete: " + downloaded.get());
-                        // resolveFfmpeg() only touches plain paths and processes — it
-                        // is safe off the FX thread and avoids a JavaFX dependency in
-                        // the core layer.
-                        resolveFfmpeg();
-                    } else {
-                        Log.warn("Background FFmpeg download failed; keeping current engine");
-                    }
-                } catch (Exception e) {
-                    Log.warn("Background FFmpeg download error: " + e.getMessage());
-                } finally {
-                    downloading.set(false);
-                }
-            }, "ffmpeg-download");
-            worker.setDaemon(true);
-            worker.start();
+        synchronized (AppDataDirectories.lock()) {
+            if (migratingData.get() || !downloading.compareAndSet(false, true)) return;
         }
+        Thread worker = new Thread(() -> {
+            try {
+                Optional<Path> downloaded = downloader.download(null);
+                if (downloaded.isPresent()) {
+                    Log.info("Background FFmpeg download complete: " + downloaded.get());
+                    // resolveFfmpeg() only touches plain paths and processes — it
+                    // is safe off the FX thread and avoids a JavaFX dependency in
+                    // the core layer.
+                    resolveFfmpeg();
+                } else {
+                    Log.warn("Background FFmpeg download failed; keeping current engine");
+                }
+            } catch (Exception e) {
+                Log.warn("Background FFmpeg download error: " + e.getMessage());
+            } finally {
+                downloading.set(false);
+            }
+        }, "ffmpeg-download");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     /** True while a background FFmpeg download is in flight. */
@@ -211,7 +223,69 @@ public final class AppContext {
     }
 
     public void saveSettings() {
-        settingsStore.save(settings);
+        if (migratingData.get()) return; // The migration owns a complete settings snapshot.
+        synchronized (AppDataDirectories.lock()) { settingsStore.save(settings); }
+    }
+
+    public boolean isMigratingDataDirectory() { return migratingData.get(); }
+
+    /** The specific operation currently preventing a data-directory change. */
+    public Optional<String> dataDirectoryMigrationBlocker() {
+        if (migratingData.get()) return Optional.of("settings.cache.busy.migrating");
+        return activeDataDirectoryWork();
+    }
+
+    private Optional<String> activeDataDirectoryWork() {
+        if (downloading.get()) return Optional.of("settings.cache.busy.downloading");
+        RecordingSession session = activeSession();
+        if (session == null) return Optional.empty();
+        return Optional.of(switch (session.state()) {
+            case RECORDING, PAUSED -> "settings.cache.busy.recording";
+            case STOPPING, FINISHED, ERROR -> "settings.cache.busy.saving";
+            default -> "settings.cache.busy.preparing";
+        });
+    }
+
+    /** Moves all application data and rebinds current services before deleting the old tree. */
+    public AppDataDirectories.Migration migrateDataDirectory(Path destination) throws java.io.IOException {
+        return migrateDataDirectory(destination, progress -> {});
+    }
+
+    public AppDataDirectories.Migration migrateDataDirectory(Path destination,
+            java.util.function.Consumer<AppDataDirectories.Progress> progress) throws java.io.IOException {
+        if (!migratingData.compareAndSet(false, true))
+            throw new AppDataDirectories.MigrationException("settings.cache.busy.migrating");
+        try {
+            synchronized (AppDataDirectories.lock()) {
+                var blocker = activeDataDirectoryWork();
+                if (blocker.isPresent()) throw new AppDataDirectories.MigrationException(blocker.get());
+                if (!settingsStore.save(settings)) throw new java.io.IOException("Cannot save current settings");
+                AppSettings migrated = SettingsStore.fromJson(SettingsStore.toJson(settings).orElseThrow())
+                        .orElseThrow(() -> new java.io.IOException("Cannot copy settings"));
+                return dataDirectories.migrate(destination, (source, target) -> {
+                    migrated.setFfmpegPath(relocatedSetting(migrated.getFfmpegPath(), source, target));
+                    migrated.setFfprobePath(relocatedSetting(migrated.getFfprobePath(), source, target));
+                    migrated.setOutputDirectory(relocatedSetting(migrated.getOutputDirectory(), source, target));
+                    if (!new SettingsStore(target.resolve("settings.json")).save(migrated))
+                        throw new java.io.IOException("Cannot save migrated settings");
+                }, (source, target) -> {
+                    settings = migrated;
+                    settingsStore.relocate(target.resolve("settings.json"));
+                    ffmpegPath = AppDataDirectories.relocated(ffmpegPath, source, target);
+                    ffprobePath = AppDataDirectories.relocated(ffprobePath, source, target);
+                    locator = FfmpegLocator.withExplicit(ffmpegPath, ffprobePath);
+                    mediaInfoService = new MediaInfoService(ffmpegPath, ffprobePath);
+                    Log.relocateDataDirectory(source, target);
+                }, progress);
+            }
+        } finally {
+            migratingData.set(false);
+        }
+    }
+
+    private static String relocatedSetting(String raw, Path source, Path target) {
+        if (raw == null || raw.isBlank()) return raw;
+        return AppDataDirectories.relocated(PlatformUtils.expandHome(raw), source, target).toString();
     }
 
     public Optional<Path> ffmpegPath() {
@@ -276,10 +350,12 @@ public final class AppContext {
      * <p>The result is cached: each candidate costs one short FFmpeg run.
      */
     public List<EncoderBackend> usableEncoders() {
-        if (usableEncoders == null) {
-            usableEncoders = verifyEncoders();
+        synchronized (AppDataDirectories.lock()) {
+            if (usableEncoders == null) {
+                usableEncoders = verifyEncoders();
+            }
+            return usableEncoders;
         }
-        return usableEncoders;
     }
 
     private List<EncoderBackend> verifyEncoders() {
@@ -287,7 +363,7 @@ public final class AppContext {
         if (ffmpegPath == null || advertised.isEmpty()) {
             return advertised;
         }
-        Path cache = Path.of(System.getProperty("user.home"), ".screenrecorder", "encoder-cache.properties");
+        Path cache = dataDirectories.current().resolve("encoder-cache.properties");
         String cacheKey = null;
         try {
             cacheKey = org.firefly.screenrec.core.recorder.EncoderCache.fingerprint(ffmpegPath);
@@ -368,7 +444,7 @@ public final class AppContext {
             Log.warn("Could not stop the recording during shutdown: " + e.getMessage());
         }
         try {
-            settingsStore.save(settings);
+            synchronized (AppDataDirectories.lock()) { settingsStore.save(settings); }
         } catch (Exception e) {
             Log.warn("Could not save settings on shutdown: " + e.getMessage());
         }

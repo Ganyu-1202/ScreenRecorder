@@ -13,9 +13,6 @@ import org.firefly.screenrec.ui.views.LibraryView;
 import org.firefly.screenrec.ui.views.RecordView;
 import org.firefly.screenrec.ui.views.SettingsView;
 import org.firefly.screenrec.util.FxScheduler;
-import javafx.animation.Animation;
-import javafx.animation.KeyFrame;
-import javafx.animation.Timeline;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -23,7 +20,6 @@ import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -58,8 +54,6 @@ public final class MainWindow {
 
     private Toast toast;
     private TooltipLayer tooltips;
-    private Label recordingIndicator;
-    private Timeline recordingTicker;
 
     private RecordView recordView;
     private LibraryView libraryView;
@@ -84,7 +78,6 @@ public final class MainWindow {
     public void show() {
         org.firefly.screenrec.ui.theme.AppIcons.applyWindowIcons(stage);
         shell.setLeft(sidebar);
-        shell.setTop(buildRecordingHeader());
         shell.setCenter(contentHost);
 
         contentHost.getStyleClass().add("content-host");
@@ -168,25 +161,6 @@ public final class MainWindow {
         }));
     }
 
-    // ------------------------------------------------------------------
-    // Recording status (window controls belong to the native title bar)
-    // ------------------------------------------------------------------
-
-    private Node buildRecordingHeader() {
-        recordingIndicator = new Label("● " + I18n.t("win.recBadge"));
-        recordingIndicator.getStyleClass().add("recording-badge");
-        recordingIndicator.setVisible(false);
-        recordingIndicator.setManaged(false);
-        HBox header = new HBox(recordingIndicator);
-        header.setAlignment(Pos.CENTER_RIGHT);
-        header.setPadding(new Insets(5, 14, 5, 14));
-        // Do not leave an empty second title bar when not recording. Keep the
-        // header present while the badge blinks to avoid relayout every tick.
-        header.setVisible(false);
-        header.setManaged(false);
-        return header;
-    }
-
     private Node buildContentHost() {
         contentHost.getStyleClass().add("transparent-bg");
         contentHost.setPadding(Insets.EMPTY);
@@ -230,12 +204,9 @@ public final class MainWindow {
         showView(target);
     }
 
-    /** Updates strings living outside the cached views (title bar, badge). */
+    /** Updates strings living outside the cached views (native title bar). */
     private void refreshChromeText() {
         stage.setTitle(I18n.t("app.name"));
-        if (recordingIndicator != null) {
-            recordingIndicator.setText("● " + I18n.t("win.recBadge"));
-        }
     }
 
     /** Recreates the sidebar so its navigation labels follow the language. */
@@ -256,6 +227,7 @@ public final class MainWindow {
         switch (nav) {
             case RECORD -> {
                 recordView = new RecordView(context, controller, this::notify);
+                recordView.setRecordingActive(context.activeSession() != null);
                 return recordView;
             }
             case LIBRARY -> {
@@ -304,39 +276,10 @@ public final class MainWindow {
     }
 
     // ------------------------------------------------------------------
-    // Recording indicator
+    // Recording state
     // ------------------------------------------------------------------
 
-    private void startRecordingTicker() {
-        stopRecordingTicker();
-        recordingTicker = new Timeline(new KeyFrame(Duration.millis(600), e -> {
-            boolean visible = recordingIndicator.isVisible();
-            recordingIndicator.setVisible(!visible);
-            recordingIndicator.setManaged(!visible);
-        }));
-        recordingTicker.setCycleCount(Animation.INDEFINITE);
-        recordingTicker.play();
-    }
-
-    private void stopRecordingTicker() {
-        if (recordingTicker != null) {
-            recordingTicker.stop();
-            recordingTicker = null;
-        }
-        recordingIndicator.setVisible(false);
-        recordingIndicator.setManaged(false);
-    }
-
     public void updateRecordingState(boolean recording) {
-        shell.getTop().setVisible(recording);
-        shell.getTop().setManaged(recording);
-        if (recording) {
-            startRecordingTicker();
-            recordingIndicator.setVisible(true);
-            recordingIndicator.setManaged(true);
-        } else {
-            stopRecordingTicker();
-        }
         if (recordView != null) {
             recordView.setRecordingActive(recording);
         }
@@ -416,6 +359,10 @@ public final class MainWindow {
 
     private void installCloseBehaviour() {
         stage.setOnCloseRequest(event -> {
+            if (context.isMigratingDataDirectory()) {
+                event.consume();
+                return;
+            }
             if (forceQuit) {
                 return;
             }
@@ -444,7 +391,6 @@ public final class MainWindow {
     /** Called by the app when the whole application is shutting down. */
     public void dispose() {
         forceQuit = true;
-        stopRecordingTicker();
         if (trayManager != null) {
             trayManager.dispose();
         }

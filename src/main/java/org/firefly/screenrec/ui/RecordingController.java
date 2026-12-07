@@ -112,7 +112,7 @@ public final class RecordingController {
 
     private void startRecording(CaptureSource.Kind sourceKind, Rectangle2D region,
                                 AudioDevice microphone, AudioDevice systemAudio, CaptureSource window) {
-        if (isRecording() || preparing) {
+        if (isRecording() || preparing || context.isMigratingDataDirectory()) {
             Log.warn("Recording already in progress");
             return;
         }
@@ -203,6 +203,10 @@ public final class RecordingController {
 
     private void beginCapture(CaptureSource.Kind sourceKind, Rectangle2D region,
                               AudioDevice microphone, AudioDevice systemAudio, CaptureSource window) {
+        if (context.isMigratingDataDirectory()) {
+            fail(I18n.t("settings.cache.busy"));
+            return;
+        }
         Path output = buildOutputPath();
 
         ScreenInfo screen = region != null

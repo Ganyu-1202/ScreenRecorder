@@ -221,6 +221,31 @@ public final class Messages {
         put("settings.engine.pickHint", "Please select the ffmpeg executable", "请选择 ffmpeg 可执行文件");
         put("settings.engine.exeFilter", "Executable", "可执行文件");
         put("settings.engine.openData", "Open data folder", "打开数据目录");
+        put("settings.cache.change", "Change cache folder", "更改缓存目录");
+        put("settings.cache.choose", "Choose an empty folder for settings and cache", "选择用于保存配置和缓存的空文件夹");
+        put("settings.cache.moving", "Moving…", "正在迁移…");
+        put("settings.cache.progress.scanning", "Scanning files…", "正在统计文件…");
+        put("settings.cache.progress.copying", "Copying files…", "正在复制文件…");
+        put("settings.cache.progress.verifying", "Verifying files…", "正在校验文件…");
+        put("settings.cache.progress.switching", "Switching data folder…", "正在切换数据目录…");
+        put("settings.cache.progress.cleaning", "Removing old files…", "正在清理原目录…");
+        put("settings.cache.progress.rolling_back", "Restoring original state…", "正在恢复原状态…");
+        put("settings.cache.progress.complete", "Migration complete", "迁移完成");
+        put("settings.cache.moved", "Settings and cache moved. The old data folder has been removed.", "配置和缓存已迁移，原数据目录已清理。");
+        put("settings.cache.failed", "Could not move settings and cache: {0}", "配置和缓存迁移失败：{0}");
+        put("settings.cache.cleanupFailed", "The new folder is active, but some old files could not be removed. Close programs using {0} and remove the remaining files: {1}",
+                "新目录已生效，但部分旧文件未能清理。请关闭占用 {0} 的程序后清理残留文件：{1}");
+        put("settings.cache.busy", "Wait for recording, saving, downloads or migration to finish before changing the cache folder.", "请等待录制、保存、下载或迁移完成后再更改缓存目录。");
+        put("settings.cache.busy.downloading", "FFmpeg is downloading and may retry after network errors. Wait for the download to finish before changing the cache folder.",
+                "正在下载 FFmpeg 录制引擎（网络异常时会自动重试），请等待下载结束后再更改缓存目录。");
+        put("settings.cache.busy.preparing", "A recording is being prepared. Finish the recording before changing the cache folder.", "正在准备录制，请等待录制结束后再更改缓存目录。");
+        put("settings.cache.busy.recording", "A recording is in progress. Stop and save it before changing the cache folder.", "当前录制尚未结束，请停止并保存后再更改缓存目录。");
+        put("settings.cache.busy.saving", "The recording is being saved. Wait for saving to finish before changing the cache folder.", "正在保存录制文件，请等待保存完成后再更改缓存目录。");
+        put("settings.cache.busy.migrating", "Settings and cache are being moved. Wait for migration to finish.", "正在迁移配置和缓存，请等待迁移完成。");
+        put("settings.cache.overlap", "Choose a folder outside the current data folder, not one of its parent folders.", "请选择当前数据目录之外的文件夹，不能选择其子目录或父目录。");
+        put("settings.cache.notDirectory", "Please select a folder.", "请选择一个文件夹。");
+        put("settings.cache.notEmpty", "Choose an empty folder to avoid overwriting existing files.", "请选择空文件夹，以免覆盖已有文件。");
+        put("settings.cache.unsupportedFile", "The data folder contains a link or special file. Remove it before moving the folder.", "数据目录包含链接或特殊文件，请处理后再迁移。");
         put("settings.engine.cache", "Cache", "缓存");
         put("settings.engine.needFfmpeg",
                 "ScreenRecorder needs FFmpeg to record. It is free and open source — ",
@@ -298,6 +323,8 @@ public final class Messages {
         put("record.format", "Format", "格式");
         put("record.encoder", "Encoder", "编码器");
         put("record.start", "Start recording", "开始录制");
+        put("record.stopAndSave", "Stop and save", "停止并保存");
+        put("record.saving", "Saving…", "正在保存…");
         put("record.stop", "Stop", "停止");
         put("record.pause", "Pause", "暂停");
         put("record.resume", "Resume", "继续");
