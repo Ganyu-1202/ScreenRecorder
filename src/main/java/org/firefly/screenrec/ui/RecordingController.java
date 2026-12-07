@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -45,7 +46,7 @@ public final class RecordingController {
     private RegionSelector regionSelector;
     private final java.util.List<RegionSelector> allRegionSelectors = new java.util.ArrayList<>();
     private org.firefly.screenrec.ui.overlay.RecordingBorderOverlay recordingBorder;
-    private Consumer<Path> onSaved;
+    private BiConsumer<Path, Boolean> onSaved;
     private Consumer<String> onError;
     private Runnable onStarted;
     private Runnable onDiscarded;
@@ -65,7 +66,7 @@ public final class RecordingController {
     }
 
     /** Callback invoked after a recording is saved successfully. */
-    public void setOnSaved(Consumer<Path> onSaved) {
+    public void setOnSaved(BiConsumer<Path, Boolean> onSaved) {
         this.onSaved = onSaved;
     }
 
@@ -112,7 +113,7 @@ public final class RecordingController {
 
     private void startRecording(CaptureSource.Kind sourceKind, Rectangle2D region,
                                 AudioDevice microphone, AudioDevice systemAudio, CaptureSource window) {
-        if (isRecording() || preparing || context.isMigratingDataDirectory()) {
+        if (context.activeSession() != null || preparing || context.isMigratingDataDirectory()) {
             Log.warn("Recording already in progress");
             return;
         }
@@ -203,6 +204,7 @@ public final class RecordingController {
 
     private void beginCapture(CaptureSource.Kind sourceKind, Rectangle2D region,
                               AudioDevice microphone, AudioDevice systemAudio, CaptureSource window) {
+        if (context.activeSession() != null || preparing) return;
         if (context.isMigratingDataDirectory()) {
             fail(I18n.t("settings.cache.busy"));
             return;
@@ -362,13 +364,32 @@ public final class RecordingController {
         return new RecordingSession.Listener() {
             @Override
             public void onFinished(Path outputFile, java.time.Duration duration, boolean success) {
+                complete(outputFile, success, false);
+            }
+
+            @Override
+            public void onInterrupted(Path outputFile, java.time.Duration duration) {
+                complete(outputFile, true, true);
+            }
+
+            @Override
+            public void onRecoveryRequired(Path outputFile, java.time.Duration duration, Path segmentDirectory) {
+                FxScheduler.run(() -> {
+                    closeRecordingBorder();
+                    if (discardedOutputs.remove(outputFile)) return;
+                    context.setActiveSession(null);
+                    fail(I18n.t("rec.segmentsRetained") + "\n" + segmentDirectory);
+                });
+            }
+
+            private void complete(Path outputFile, boolean success, boolean interrupted) {
                 FxScheduler.run(() -> {
                     closeRecordingBorder();
                     // Discard owns cleanup and notification, never report it as saved.
                     if (discardedOutputs.remove(outputFile)) return;
                     context.setActiveSession(null);
                     if (success && onSaved != null) {
-                        onSaved.accept(outputFile);
+                        onSaved.accept(outputFile, interrupted);
                     } else if (!success) {
                         fail(I18n.t("rec.failed"));
                     }
@@ -439,7 +460,7 @@ public final class RecordingController {
         FxScheduler.background(() -> {
             String error = null;
             try {
-                if (!session.stopAndAwaitExit(4000)) {
+                if (!session.discardAndAwaitExit(4000)) {
                     throw new java.io.IOException("Recording process has not exited");
                 }
                 deleteDiscardedOutput(out);

@@ -15,8 +15,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * Owns one recording: starts FFmpeg, streams live statistics and output lines,
@@ -41,6 +40,15 @@ public final class RecordingSession {
 
         default void onFinished(Path outputFile, Duration duration, boolean success) {
         }
+
+        /** FFmpeg exited without a stop request and finalized the recording. */
+        default void onInterrupted(Path outputFile, Duration duration) {
+            onFinished(outputFile, duration, true);
+        }
+
+        default void onRecoveryRequired(Path outputFile, Duration duration, Path segmentDirectory) {
+            onFinished(outputFile, duration, false);
+        }
     }
 
     private final RecordingProfile profile;
@@ -57,12 +65,15 @@ public final class RecordingSession {
     }
     private final FfmpegCommandBuilder commandBuilder;
     private final Listener listener;
+    private final int segmentSeconds;
     private final Object lock = new Object();
 
     private final Deque<String> recentLog = new ArrayDeque<>();
     private static final int LOG_LIMIT = 120;
 
-    private final AtomicBoolean stopping = new AtomicBoolean(false);
+    private volatile CountDownLatch finalization = new CountDownLatch(0);
+    private volatile boolean discardRequested;
+    private RecordingSegments segments;
 
     /**
      * Observable mirror of {@link #state}. Kept separate so the core class stays
@@ -72,16 +83,21 @@ public final class RecordingSession {
             new ReadOnlyObjectWrapper<>(RecordingState.IDLE);
 
     private RecordingState state = RecordingState.IDLE;
-    private ProcessRunner.Handle handle;
-    private RecordingStats.Parser statsParser;
+    private volatile ProcessRunner.Handle handle;
+    private volatile RecordingStats.Parser statsParser;
     private Instant startedAt;
     private long pausedMillis;
     private Instant pausedAt;
 
     public RecordingSession(RecordingProfile profile, Path ffmpegBinary, Listener listener) {
+        this(profile, ffmpegBinary, listener, RecordingSegments.SEGMENT_SECONDS);
+    }
+
+    RecordingSession(RecordingProfile profile, Path ffmpegBinary, Listener listener, int segmentSeconds) {
         this.profile = profile;
         this.ffmpegBinary = ffmpegBinary;
         this.commandBuilder = new FfmpegCommandBuilder(ffmpegBinary);
+        this.segmentSeconds = segmentSeconds;
         this.listener = listener == null ? new Listener() {
         } : listener;
     }
@@ -195,6 +211,10 @@ public final class RecordingSession {
                 Log.warn("Cannot start recording from state " + state);
                 return false;
             }
+            finalization = new CountDownLatch(1);
+            discardRequested = false;
+            segments = null;
+            recentLog.clear();
             setState(RecordingState.PREPARING);
         }
 
@@ -209,65 +229,81 @@ public final class RecordingSession {
             if (Files.exists(out) && Files.size(out) == 0) {
                 Files.deleteIfExists(out);
             }
+            if (Files.exists(out)) {
+                throw new IOException("Output already exists: " + out);
+            }
+            if (segmentSeconds > 0 && profile.format() != OutputFormat.GIF) {
+                if (RecordingSegments.isSupported(ffmpegBinary)) {
+                    segments = new RecordingSegments(out, profile.format());
+                } else {
+                    Log.warn("FFmpeg lacks the segment muxer or concat demuxer; recording directly");
+                }
+            }
         } catch (IOException e) {
             fail("Cannot prepare output file: " + e.getMessage());
             return false;
         }
 
-        var systemAudio = profile.audio().systemAudio();
-        List<String> command;
         try {
-            if (org.firefly.screenrec.util.PlatformUtils.isWayland()) {
-                portal = LinuxPortalCapture.open(ffmpegBinary, profile);
-                commandBuilder.portalInput(portal.input());
-            }
-            if (profile.format().supportsAudio() && systemAudio != null
-                    && PulseApplicationAudio.FORMAT.equals(systemAudio.ffmpegInputFormat())) {
-                pulseApplicationAudio = PulseApplicationAudio.start(systemAudio);
-                commandBuilder.applicationAudioInputs(pulseApplicationAudio.inputs());
-            }
-            command = new java.util.ArrayList<>(commandBuilder.build(profile));
-        } catch (Exception e) { fail(e.getMessage()); return false; }
+            if (launchCapture()) return true;
+            fail("Recording stopped before FFmpeg started");
+            return false;
+        } catch (Exception e) {
+            fail("Failed to start FFmpeg: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean launchCapture() throws IOException {
+        var systemAudio = profile.audio().systemAudio();
+        if (org.firefly.screenrec.util.PlatformUtils.isWayland()) {
+            portal = LinuxPortalCapture.open(ffmpegBinary, profile);
+            commandBuilder.portalInput(portal.input());
+        }
+        if (profile.format().supportsAudio() && systemAudio != null
+                && PulseApplicationAudio.FORMAT.equals(systemAudio.ffmpegInputFormat())) {
+            pulseApplicationAudio = PulseApplicationAudio.start(systemAudio);
+            commandBuilder.applicationAudioInputs(pulseApplicationAudio.inputs());
+        }
+        var command = new java.util.ArrayList<>(commandBuilder.build(profile, segments, segmentSeconds));
         if (profile.format().supportsAudio() && systemAudio != null
                 && "wasapi-loopback".equals(systemAudio.ffmpegInputFormat())) {
             String pipe = "\\\\.\\pipe\\ScreenRecorder-" + java.util.UUID.randomUUID();
-            try {
-                loopback = org.firefly.screenrec.core.audio.WasapiLoopback.start(ffmpegBinary,
-                        systemAudio.ffmpegInputName(), pipe);
-                for (int i = 1; i < command.size(); i++) {
-                    if (command.get(i - 1).equals("-i") && command.get(i).equals(systemAudio.ffmpegInputName())) command.set(i, pipe);
-                }
-            } catch (IOException e) { fail(e.getMessage()); return false; }
+            loopback = org.firefly.screenrec.core.audio.WasapiLoopback.start(ffmpegBinary,
+                    systemAudio.ffmpegInputName(), pipe);
+            for (int i = 1; i < command.size(); i++) {
+                if (command.get(i - 1).equals("-i") && command.get(i).equals(systemAudio.ffmpegInputName())) command.set(i, pipe);
+            }
         }
         Log.info("Starting recording: " + String.join(" ", command));
 
         statsParser = new RecordingStats.Parser();
 
-        try {
-            ProcessRunner.Handle h = ProcessRunner.start(
-                    command,
-                    null,
-                    this::onStdoutLine,
-                    this::onStderrLine,
-                    this::onProcessExit);
-            synchronized (lock) {
-                handle = h;
-                startedAt = Instant.now();
-                pausedMillis = 0;
-                pausedAt = null;
-            }
-            if (portal != null) {
-                portal.onUnexpectedExit(() -> {
-                    onStderrLine("Wayland screen sharing ended or PipeWire capture failed");
-                    h.stopGracefully(2000);
-                });
-            }
+        ProcessRunner.Handle h;
+        synchronized (lock) {
+            if (state == RecordingState.STOPPING) return false;
+            CountDownLatch finished = finalization;
+            h = ProcessRunner.start(command, null, this::onStdoutLine, this::onStderrLine, code -> {
+                try {
+                    onProcessExit(code);
+                } finally {
+                    finished.countDown();
+                }
+            });
+            handle = h;
+            startedAt = Instant.now();
+            pausedMillis = 0;
+            pausedAt = null;
             if (h.isAlive()) setState(RecordingState.RECORDING);
-            return h.isAlive();
-        } catch (IOException e) {
-            fail("Failed to start FFmpeg: " + e.getMessage());
-            return false;
         }
+        LinuxPortalCapture activePortal = portal;
+        if (activePortal != null) {
+            activePortal.onUnexpectedExit(() -> {
+                onStderrLine("Wayland screen sharing ended or PipeWire capture failed");
+                h.stopGracefully(2000);
+            });
+        }
+        return true;
     }
 
     /** Marks the session as being in its countdown phase before capture begins. */
@@ -300,20 +336,18 @@ public final class RecordingSession {
             if (state != RecordingState.RECORDING) {
                 return false;
             }
-        }
-        ProcessRunner.Handle h = handle;
-        if (h == null) {
-            return false;
-        }
-        if (loopback != null) loopback.pause(true);
-        if (pulseApplicationAudio != null) pulseApplicationAudio.pause(true);
-        boolean suspended = suspendProcess(h);
-        synchronized (lock) {
+            ProcessRunner.Handle h = handle;
+            if (h == null) return false;
+            var captureAudio = loopback;
+            var pulseAudio = pulseApplicationAudio;
+            if (captureAudio != null) captureAudio.pause(true);
+            if (pulseAudio != null) pulseAudio.pause(true);
+            boolean suspended = suspendProcess(h);
             pausedAt = Instant.now();
             setState(RecordingState.PAUSED);
+            Log.info(suspended ? "Recording paused (process suspended)"
+                    : "Recording paused (software pause; capture continues)");
         }
-        Log.info(suspended ? "Recording paused (process suspended)"
-                : "Recording paused (software pause; capture continues)");
         return true;
     }
 
@@ -326,14 +360,9 @@ public final class RecordingSession {
                 pausedMillis += Duration.between(pausedAt, Instant.now()).toMillis();
                 pausedAt = null;
             }
+            resumeCapture(handle);
+            setState(RecordingState.RECORDING);
         }
-        ProcessRunner.Handle h = handle;
-        if (h != null) {
-            resumeProcess(h);
-        }
-        if (loopback != null) loopback.pause(false);
-        if (pulseApplicationAudio != null) pulseApplicationAudio.pause(false);
-        setState(RecordingState.RECORDING);
         Log.info("Recording resumed");
         return true;
     }
@@ -345,41 +374,50 @@ public final class RecordingSession {
      * @return true when FFmpeg exited cleanly within the grace period
      */
     public boolean stop(long graceMillis) {
-        if (!stopping.compareAndSet(false, true)) {
-            return false;
-        }
+        ProcessRunner.Handle h;
         synchronized (lock) {
             if (!state.isActive()) {
-                stopping.set(false);
                 return false;
             }
             setState(RecordingState.STOPPING);
+            h = handle;
         }
 
-        ProcessRunner.Handle h = handle;
-        boolean clean = false;
-        if (h != null) {
+        boolean clean = true;
+        if (h != null && h.isAlive()) {
             // If we were paused, make sure the process is running so it can flush.
-            resumeProcess(h);
-            if (loopback != null) loopback.pause(false);
-            if (pulseApplicationAudio != null) pulseApplicationAudio.pause(false);
+            resumeCapture(h);
             clean = h.stopGracefully(graceMillis);
         }
-        closePortal();
-        closeLoopback();
         Log.info(clean ? "Recording stopped cleanly" : "Recording stopped (forced)");
         return clean;
     }
 
-    /** Stops and verifies process exit before a caller deletes the output. */
+    /** Waits for capture and any final merge before shutdown or output cleanup. */
     public boolean stopAndAwaitExit(long graceMillis) {
-        ProcessRunner.Handle current = handle;
+        CountDownLatch finished = finalization;
         stop(graceMillis);
-        return current == null || current.awaitExit(5000) != Integer.MIN_VALUE;
+        try {
+            finished.await();
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    public boolean discardAndAwaitExit(long graceMillis) throws IOException {
+        discardRequested = true;
+        if (!stopAndAwaitExit(graceMillis)) return false;
+        if (segments != null && Files.exists(segments.directory())) segments.delete();
+        return true;
     }
 
     /** Force-kills without waiting. */
     public void abort() {
+        synchronized (lock) {
+            if (state.isActive()) setState(RecordingState.STOPPING);
+        }
         closePortal();
         closeLoopback();
         ProcessRunner.Handle h = handle;
@@ -422,7 +460,7 @@ public final class RecordingSession {
         // Surface genuine problems, not normal progress noise.
         String lower = line.toLowerCase(java.util.Locale.ROOT);
         if (lower.contains("error") || lower.contains("failed") || lower.contains("invalid")
-                || lower.contains("unable") || lower.contains("no such")) {
+                || lower.contains("unable") || lower.contains("no such") || lower.contains("cannot allocate memory")) {
             Log.warn("ffmpeg: " + line);
         } else {
             Log.debug("ffmpeg: " + line);
@@ -431,40 +469,55 @@ public final class RecordingSession {
     }
 
     private void onProcessExit(int exitCode) {
+        boolean requestedStop;
+        Duration duration;
+        synchronized (lock) {
+            requestedStop = state == RecordingState.STOPPING;
+            duration = elapsed();
+            setState(RecordingState.STOPPING);
+        }
         closePortal();
         closeLoopback();
-        Duration duration = elapsed();
         Path out = profile.outputFile();
-
-        boolean success = exitCode == 0;
-        boolean fileOk = false;
-        if (success) {
+        Path recovery = null;
+        boolean published = false;
+        if (segments != null && !discardRequested) {
             try {
-                fileOk = Files.exists(out) && Files.size(out) > 0;
+                boolean allSegments = segments.publish(ffmpegBinary, out, exitCode == 0);
+                published = true;
+                if (allSegments) deleteSegments();
+                else {
+                    recovery = segments.directory();
+                    Log.warn("Unfinished recording segment retained in " + recovery);
+                }
             } catch (IOException e) {
-                fileOk = false;
+                recovery = segments.directory();
+                Log.error("Could not assemble recording. Segments retained in " + recovery, e);
             }
         }
-
-        if (success && fileOk) {
-            setState(RecordingState.FINISHED);
-            Log.info("Recording saved: %s (%s)", out, org.firefly.screenrec.util.PlatformUtils.formatBytes(sizeOf(out)));
-        } else if (stopping.get() && fileOk && exitCode != 0) {
-            // A hard kill often yields a non-zero code but a usable file in MKV.
-            setState(RecordingState.FINISHED);
-            Log.warn("Recording finalized with exit code " + exitCode + " but file looks usable");
-            success = true;
+        long bytes = sizeOf(out);
+        boolean success = !discardRequested && (segments == null ? exitCode == 0 && bytes > 0 : published);
+        boolean interrupted = success && (!requestedStop || exitCode != 0 || recovery != null);
+        if (discardRequested) {
+            Log.info("Capture ended for discarded recording: " + out);
+        } else if (!success || interrupted) {
+            List<String> details = recentLog();
+            String summary = "FFmpeg exited with code " + exitCode + " after " + duration.toSeconds()
+                    + "s (stop requested: " + requestedStop + ", output: " + out + ", bytes: " + bytes + ")"
+                    + (details.isEmpty() ? "" : "\n" + String.join("\n", details));
+            if (interrupted) Log.warn(summary);
+            else Log.error(summary);
         } else {
-            setState(RecordingState.ERROR);
-            Log.error("Recording failed with exit code " + exitCode
-                    + (recentLog().isEmpty() ? "" : "\n" + String.join("\n", recentLog())));
+            Log.info("Recording saved: %s (%s)", out, org.firefly.screenrec.util.PlatformUtils.formatBytes(bytes));
         }
-
-        stopping.set(false);
         synchronized (lock) {
             handle = null;
+            setState(success ? RecordingState.FINISHED : RecordingState.ERROR);
         }
-        listener.onFinished(out, duration, success);
+        if (discardRequested) listener.onFinished(out, duration, false);
+        else if (recovery != null && !success) listener.onRecoveryRequired(out, duration, recovery);
+        else if (interrupted) listener.onInterrupted(out, duration);
+        else listener.onFinished(out, duration, success);
     }
 
     private static long sizeOf(Path p) {
@@ -478,9 +531,24 @@ public final class RecordingSession {
     private void fail(String message) {
         closePortal();
         closeLoopback();
+        deleteSegments();
+        CountDownLatch finished = finalization;
         Log.error(message);
         setState(RecordingState.ERROR);
-        listener.onFinished(profile.outputFile(), Duration.ZERO, false);
+        try {
+            listener.onFinished(profile.outputFile(), Duration.ZERO, false);
+        } finally {
+            finished.countDown();
+        }
+    }
+
+    private void deleteSegments() {
+        if (segments == null) return;
+        try {
+            segments.delete();
+        } catch (IOException e) {
+            Log.warn("Could not clean up recording segments in " + segments.directory(), e);
+        }
     }
 
     private void setState(RecordingState next) {
@@ -528,6 +596,14 @@ public final class RecordingSession {
             return sendSignal(pid, "CONT");
         }
         return false;
+    }
+
+    private void resumeCapture(ProcessRunner.Handle h) {
+        if (h != null) resumeProcess(h);
+        var captureAudio = loopback;
+        var pulseAudio = pulseApplicationAudio;
+        if (captureAudio != null) captureAudio.pause(false);
+        if (pulseAudio != null) pulseAudio.pause(false);
     }
 
     private boolean sendSignal(long pid, String signal) {

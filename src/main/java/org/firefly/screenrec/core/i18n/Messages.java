@@ -437,6 +437,10 @@ public final class Messages {
                 "无法启动 FFmpeg。请查看日志了解详情。");
         put("rec.failed", "Recording failed. See the log for details.",
                 "录制失败。请查看日志了解详情。");
+        put("rec.interrupted", "Recording ended unexpectedly. Video saved. See the log for details.",
+                "录制意外中断，视频已保存。详情请查看日志。");
+        put("rec.segmentsRetained", "Could not save the final video. Recording segments were kept in:",
+                "无法保存最终视频。录制分段已保留在以下目录：");
         put("record.chooseFolder", "Choose where recordings are saved", "选择录制保存位置");
         put("toast.dismiss", "Click to dismiss", "点击关闭");
         put("dialog.ffmpeg.title", "FFmpeg required", "需要 FFmpeg");

@@ -436,9 +436,9 @@ public final class AppContext {
     public void shutdown() {
         try {
             RecordingSession session = activeSession.get();
-            if (session != null && session.isActive()) {
+            if (session != null) {
                 Log.info("Stopping active recording during shutdown");
-                session.stop();
+                session.stopAndAwaitExit(6000);
             }
         } catch (Exception e) {
             Log.warn("Could not stop the recording during shutdown: " + e.getMessage());

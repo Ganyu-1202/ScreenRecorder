@@ -138,10 +138,14 @@ public final class MainWindow {
             if (libraryView != null) libraryView.refresh();
             if (recordView != null) recordView.setRecordingActive(false);
         }));
-        controller.setOnSaved(path -> {
+        controller.setOnSaved((path, interrupted) -> {
             FxScheduler.run(() -> {
                 if (toast != null) {
-                    toast.success(I18n.t("toast.saved"), path.getFileName().toString());
+                    if (interrupted) {
+                        toast.error(I18n.t("rec.interrupted"), path.getFileName().toString());
+                    } else {
+                        toast.success(I18n.t("toast.saved"), path.getFileName().toString());
+                    }
                 }
                 if (libraryView != null) {
                     libraryView.refresh();

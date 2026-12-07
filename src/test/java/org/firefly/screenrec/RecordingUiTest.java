@@ -237,6 +237,43 @@ class RecordingUiTest {
         }
     }
 
+    @Test void unexpectedCleanExitPreservesTheVideoAndReportsInterruption() throws Exception {
+        Path output = temporary.resolve("interrupted.mp4");
+        var captured = new CountDownLatch(1);
+        var interrupted = new CompletableFuture<Path>();
+        var profile = RecordingProfile.builder().source(CaptureSource.region(0, 0, 320, 240))
+                .captureBackend(CaptureBackend.GDIgrab).encoder(EncoderBackend.LIBX264)
+                .fps(15).outputFile(output).build();
+        var session = new RecordingSession(profile, context.ffmpegPath().orElseThrow(), new RecordingSession.Listener() {
+            @Override public void onStats(RecordingStats.Snapshot stats) {
+                if (stats.frame() > 0) captured.countDown();
+            }
+            @Override public void onInterrupted(Path file, java.time.Duration duration) {
+                interrupted.complete(file);
+            }
+            @Override public void onFinished(Path file, java.time.Duration duration, boolean success) {
+                interrupted.completeExceptionally(new AssertionError("Expected an interruption"));
+            }
+        });
+        try {
+            assertTrue(session.start());
+            assertTrue(captured.await(15, TimeUnit.SECONDS));
+            // Finalize FFmpeg directly, without asking RecordingSession to stop.
+            var handle = field(session, "handle", org.firefly.screenrec.util.ProcessRunner.Handle.class);
+            assertTrue(handle.writeLine("q"));
+            assertEquals(output, interrupted.get(15, TimeUnit.SECONDS));
+            assertEquals(RecordingState.FINISHED, session.state());
+            var probe = org.firefly.screenrec.util.ProcessRunner.run(List.of(
+                    context.ffprobePath().orElseThrow().toString(), "-v", "error",
+                    "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                    "-of", "csv=p=0", output.toString()), 10000);
+            assertTrue(probe.ok(), probe.stderr());
+            assertEquals("h264", probe.stdout().strip());
+        } finally {
+            session.stopAndAwaitExit(6000);
+        }
+    }
+
     @Test void migrationProgressShowsLocalizedPhasesAndPercentageWithOwnerDisabled() throws Exception {
         fx(() -> {
             var ownerRoot = window.stage().getScene().getRoot();

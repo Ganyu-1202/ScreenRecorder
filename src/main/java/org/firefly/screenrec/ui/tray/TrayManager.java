@@ -259,9 +259,17 @@ public final class TrayManager {
 
     private void quit() {
         RecordingSession session = context.activeSession();
-        if (session != null && session.isActive()) {
-            session.stop();
+        if (session != null) {
+            FxScheduler.background(() -> {
+                session.stopAndAwaitExit(6000);
+                runOnFx(this::exitApplication);
+            });
+        } else {
+            exitApplication();
         }
+    }
+
+    private void exitApplication() {
         dispose();
         Platform.exit();
         System.exit(0);

@@ -51,6 +51,10 @@ public final class FfmpegCommandBuilder {
      * Builds the full FFmpeg command for the given profile.
      */
     public List<String> build(RecordingProfile profile) {
+        return build(profile, null, 0);
+    }
+
+    List<String> build(RecordingProfile profile, RecordingSegments segments, int segmentSeconds) {
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpegPath.toString());
 
@@ -128,9 +132,9 @@ public final class FfmpegCommandBuilder {
         }
 
         // ---- Output options ----
-        addOutputOptions(cmd, profile);
-
-        cmd.add(profile.outputFile().toString());
+        addOutputOptions(cmd, profile, segments == null);
+        if (segments == null) cmd.add(profile.outputFile().toString());
+        else segments.addOutput(cmd, segmentSeconds);
         return cmd;
     } 
 
@@ -595,7 +599,7 @@ public final class FfmpegCommandBuilder {
         cmd.add(String.valueOf(Math.max(1, profile.fps() * 2))); // 2s keyframe interval
     }
 
-    private void addOutputOptions(List<String> cmd, RecordingProfile profile) {
+    private void addOutputOptions(List<String> cmd, RecordingProfile profile, boolean directOutput) {
         if (profile.format() == OutputFormat.GIF) {
             cmd.add("-loop");
             cmd.add("0");
@@ -616,11 +620,8 @@ public final class FfmpegCommandBuilder {
             cmd.add(audio.mixToMono() ? "1" : "2");
         }
 
-        cmd.add("-movflags");
-        if (profile.format() == OutputFormat.MP4 || profile.format() == OutputFormat.MOV) {
-            cmd.add("+faststart");
-        } else {
-            cmd.add("+faststart");
+        if (directOutput && (profile.format() == OutputFormat.MP4 || profile.format() == OutputFormat.MOV)) {
+            cmd.addAll(List.of("-movflags", "+faststart"));
         }
 
         // Live progress on stdout for the UI.

@@ -21,7 +21,7 @@ fi
  --enable-gpl --enable-shared --disable-static --enable-libx264 --enable-libx265 --enable-libvpl --enable-zlib \
  --enable-ffnvcodec --enable-nvenc --enable-amf --enable-d3d11va --enable-dxva2 \
  --disable-encoders --enable-encoder=libx264,libx265,h264_nvenc,hevc_nvenc,h264_amf,hevc_amf,h264_qsv,hevc_qsv,aac,pcm_s16le,rawvideo,gif,mjpeg,png \
- --disable-muxers --enable-muxer=mp4,mov,matroska,ipod,gif,image2,rawvideo,pcm_s16le,null \
+ --disable-muxers --enable-muxer=mp4,mov,matroska,ipod,gif,image2,rawvideo,pcm_s16le,null,segment \
  --disable-devices --enable-indev=gdigrab,dshow,lavfi \
  --disable-filters --enable-filter=ddagrab,hwdownload,format,scale,fps,pad,crop,volume,amix,aresample,aformat,anull,null,split,palettegen,paletteuse,testsrc,testsrc2,sine,color,anullsrc,atrim,trim,setpts,asetpts \
  --disable-protocols --enable-protocol=file,pipe \
